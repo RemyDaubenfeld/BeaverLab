@@ -13,9 +13,12 @@ import {
 //
 // Chaque usage = capacités Ollama requises + catégories de tests pondérées (+ vitesse minimale pour les usages
 // interactifs). Note d'usage = moyenne pondérée des notes moyennes par catégorie (tests en erreur exclus).
-// Un modèle n'est classé que si ses tests couvrent au moins 60 % du poids de l'usage. On propose le meilleur,
-// et le 2e si sa note est à moins de SUGGESTION_TIE (les catégories n'ont que 2 à 5 tests : un écart plus
-// petit n'est pas significatif).
+// Un modèle n'est classé que si ses tests couvrent au moins 60 % du poids de l'usage.
+//
+// Vitesse : les catégories n'ont que 2 à 5 tests, un écart de note sous SUGGESTION_TIE n'est pas significatif.
+// Parmi les modèles à moins de SUGGESTION_TIE de la meilleure note (« qualité égale »), on propose donc le PLUS
+// RAPIDE — sans ça, un modèle à 1 tok/s passait devant un modèle à 16 tok/s pour 0,05 point. Si le mieux noté
+// n'est pas celui-là, il est proposé en second (plus précis, plus lent) ; sinon le 2e plus rapide de ce groupe.
 //
 // Autocomplétion : aucun test (pas de catégorie FIM), on propose le plus léger des modèles qui savent compléter
 // au milieu du code (capacité « insert ») — il doit répondre en quelques centaines de millisecondes.
@@ -34,7 +37,9 @@ export const USAGES = [
   },
   {
     id: 'rag', label: 'RAG (AnythingLLM)', icon: DocumentMagnifyingGlassIcon, caps: [],
-    weights: { rag: 1 },
+    // fidélité aux extraits ×2, résistance aux consignes cachées dans un extrait ×1 (rag_security, 28/12 : compte
+    // dès qu'un modèle l'a passée — sans elle, la couverture de 60 % reste atteinte par le seul RAG)
+    weights: { rag: 2, rag_security: 1 },
   },
   {
     id: 'chat', label: 'Chat (WebUI)', icon: ChatBubbleLeftRightIcon, caps: [], minTps: 10,
@@ -109,11 +114,13 @@ export function computeSuggestions(comparison, modelList) {
       ranked.push({ model: m.model, score: weighted / covered, tps: m.avg_tokens_per_sec, size: installed.get(m.model).size,
         partial: covered < totalWeight })
     }
-    // note arrondie au dixième (comme affichée), puis vitesse
-    ranked.sort((a, b) => Math.round(b.score * 10) - Math.round(a.score * 10) || b.tps - a.tps)
-    const picks = ranked.slice(0, 1)
-    if (ranked[1] && ranked[0].score - ranked[1].score <= SUGGESTION_TIE) picks.push(ranked[1])
-    return { usage, picks, candidates: ranked.length, tooSlow }
+    if (!ranked.length) return { usage, picks: [], candidates: 0, tooSlow }
+    const best = Math.max(...ranked.map((r) => r.score))
+    const tied = ranked.filter((r) => best - r.score <= SUGGESTION_TIE).sort((a, b) => b.tps - a.tps || b.score - a.score)
+    const fastest = { ...tied[0], reason: tied.length > 1 ? 'fastest' : null }
+    const topScore = tied.reduce((a, b) => (b.score > a.score ? b : a))
+    const second = topScore.model !== fastest.model ? { ...topScore, reason: 'best' } : tied[1] ? { ...tied[1], reason: null } : null
+    return { usage, picks: second ? [fastest, second] : [fastest], candidates: ranked.length, tooSlow }
   })
 }
 

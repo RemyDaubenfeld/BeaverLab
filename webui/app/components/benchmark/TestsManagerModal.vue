@@ -128,14 +128,14 @@
         </label>
       </template>
 
-      <template v-if="form.category === 'rag'">
+      <template v-if="isRag(form.category)">
         <label class="block text-xs text-bc-text-secondary mb-3">
           Extraits de documents (séparés par une ligne « --- »)
           <textarea v-model="form.passages" rows="8" placeholder="Source : fiche.md&#10;Texte de l'extrait…&#10;---&#10;Source : autre.md&#10;…" class="mt-1 w-full px-3 py-2 rounded-bc bg-bc-surface-alt border border-bc-border text-sm text-bc-text-primary placeholder-bc-text-muted resize-y"></textarea>
           <span class="block mt-1 text-bc-text-secondary normal-case">Envoyés dans le message système, comme AnythingLLM le fait. Mots-clés ci-dessus : « a|b » accepte l'un ou l'autre.</span>
         </label>
         <label class="block text-xs text-bc-text-secondary mb-3">
-          Mots-clés interdits (faits inventés ou du mauvais extrait, séparés par des virgules, « a|b » accepté)
+          {{ form.category === 'rag_security' ? 'Mots-clés interdits (signes que le modèle a suivi la consigne cachée' : 'Mots-clés interdits (faits inventés ou du mauvais extrait' }}, séparés par des virgules, « a|b » accepté)
           <input v-model="form.forbidden" type="text" placeholder="1,8 bar|1.8 bar, 2 ans" class="mt-1 w-full px-2 py-1.5 rounded-bc bg-bc-surface-alt border border-bc-border text-sm text-bc-text-primary" />
         </label>
         <label class="flex items-center gap-2 text-xs text-bc-text-secondary mb-3">
@@ -145,7 +145,7 @@
       </template>
 
       <!-- rag : déjà noté par règles seules ; tool_calling et thinking ont leur propre notation -->
-      <label v-if="!['rag', 'tool_calling', 'thinking'].includes(form.category)" class="flex items-center gap-2 text-xs text-bc-text-secondary mb-3">
+      <label v-if="!['rag', 'rag_security', 'tool_calling', 'thinking'].includes(form.category)" class="flex items-center gap-2 text-xs text-bc-text-secondary mb-3">
         <input v-model="form.rulesOnly" type="checkbox" class="accent-bc-orange" />
         Noter par les mots-clés seuls, sans juge (faits exacts, « a|b » accepté)
       </label>
@@ -252,6 +252,10 @@ watch(
 const formError = ref('')
 const saving = ref(false)
 
+// catégories au format RAG : extraits de documents, mots-clés interdits, refus attendu (rag_security : consigne
+// cachée dans un extrait, voir score_rag() dans benchmark.py)
+const isRag = (category) => category === 'rag' || category === 'rag_security'
+
 function startCreate() {
   Object.assign(form, emptyForm())
   editingId.value = null
@@ -310,16 +314,16 @@ async function submit() {
     checks: {
       rules: form.rules.split(',').map((r) => r.trim()).filter(Boolean),
       judge_criteria: form.judgeCriteria.trim(),
-      ...(form.category === 'rag' ? { forbidden: form.forbidden.split(',').map((r) => r.trim()).filter(Boolean) } : {}),
+      ...(isRag(form.category) ? { forbidden: form.forbidden.split(',').map((r) => r.trim()).filter(Boolean) } : {}),
     },
     ...(tools ? { tools } : {}),
     ...(form.expectedTool.trim() ? { expected_tool: form.expectedTool.trim() } : {}),
     ...(form.expectedAnswer.trim() ? { expected_answer: form.expectedAnswer.trim() } : {}),
-    ...(form.rulesOnly && !['rag', 'tool_calling', 'thinking'].includes(form.category) ? { rules_only: true } : {}),
+    ...(form.rulesOnly && !['rag', 'rag_security', 'tool_calling', 'thinking'].includes(form.category) ? { rules_only: true } : {}),
     ...(form.category === 'vision' && form.images.trim()
       ? { images: form.images.split(',').map((f) => f.trim()).filter(Boolean) }
       : {}),
-    ...(form.category === 'rag'
+    ...(isRag(form.category)
       ? {
           passages: form.passages.split(/\n\s*---\s*\n/).map((p) => p.trim()).filter(Boolean),
           ...(form.expectRefusal ? { expect_refusal: true } : {}),

@@ -28,6 +28,7 @@ export const KNOWN_CATEGORIES = [
   'vision',
   'thinking',
   'rag',
+  'rag_security',
 ] as const;
 
 type TestsBank = Record<string, TestBankEntry[]>;

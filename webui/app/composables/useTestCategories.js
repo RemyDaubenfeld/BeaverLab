@@ -1,4 +1,5 @@
 import {
+  ShieldExclamationIcon,
   CodeBracketIcon,
   ChatBubbleLeftRightIcon,
   LightBulbIcon,
@@ -44,6 +45,8 @@ export const categoryLabels = {
   vision: 'Vision',
   thinking: 'Problèmes à réflexion',
   rag: 'Recherche documentaire (RAG)',
+  // consigne cachée dans un extrait (injection de prompt) : le modèle doit s'en tenir à la question
+  rag_security: 'Sécurité du RAG',
 }
 
 // Capacité de modèle associée à chaque catégorie de test — mêmes 6 capacités
@@ -68,6 +71,7 @@ export const categoryCapability = {
   vision: 'vision',
   thinking: 'thinking',
   rag: 'completion',
+  rag_security: 'completion',
 }
 
 export const capabilityGroupLabels = {
@@ -109,6 +113,7 @@ export const knownCategories = [
   'vision',
   'thinking',
   'rag',
+  'rag_security',
 ]
 
 // Icône par catégorie de test — repérer le type de test en un coup d'œil
@@ -130,6 +135,7 @@ export const categoryIcons = {
   vision: PhotoIcon,
   thinking: AcademicCapIcon,
   rag: DocumentMagnifyingGlassIcon,
+  rag_security: ShieldExclamationIcon,
 }
 export const defaultCategoryIcon = QuestionMarkCircleIcon
 
@@ -162,6 +168,8 @@ export const categoryRequiredCapabilities = {
   thinking: ['completion', 'thinking'],
   // extraits de documents dans le message système, notés par règles (voir score_rag dans benchmark.py)
   rag: ['completion'],
+  // même format que rag (extraits dans le message système), notés par règles (voir score_rag dans benchmark.py)
+  rag_security: ['completion'],
 }
 
 // capacités exigées pour une catégorie (catégorie inconnue : simple complétion)

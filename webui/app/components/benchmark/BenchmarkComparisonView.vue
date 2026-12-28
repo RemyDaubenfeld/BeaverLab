@@ -132,7 +132,10 @@
             </p>
             <ul v-else class="space-y-1.5">
               <li v-for="p in s.picks" :key="p.model" class="text-xs">
-                <span class="block truncate font-mono text-bc-text-primary" :title="p.model">{{ p.model }}</span>
+                <span class="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+                  <span class="max-w-full truncate font-mono text-bc-text-primary" :title="p.model">{{ p.model }}</span>
+                  <span v-if="p.reason" class="shrink-0 whitespace-nowrap text-[11px] text-bc-text-secondary">{{ p.reason === 'fastest' ? '· le plus rapide à note égale' : '· meilleure note, plus lent' }}</span>
+                </span>
                 <span class="flex items-center gap-1.5 whitespace-nowrap font-mono text-bc-text-secondary">
                   <template v-if="p.score != null">
                     <ScoreSegments :score="p.score" :color="scoreBarBg(p.score)" size="sm" />
@@ -144,7 +147,7 @@
               </li>
             </ul>
             <p class="mt-1 text-[11px] leading-snug text-bc-text-secondary" :title="usageTitle(s)">
-              {{ weightsText(s.usage, categoryLabels) }}<template v-if="s.picks.length > 1"> — résultats proches</template>
+              {{ weightsText(s.usage, categoryLabels) }}<template v-if="s.picks.length > 1"> — notes à moins de {{ SUGGESTION_TIE.toString().replace('.', ',') }} point : à égalité</template>
             </p>
           </div>
         </div>
@@ -394,6 +397,10 @@
                   <span class="text-bc-text-secondary">· {{ entry.avgTokensPerSec.toFixed(1) }} tok/s</span>
                   <span class="text-bc-text-secondary" :title="testCountTitle(entry, group)">· {{ entry.testCount }}/{{ group.refCount }} tests</span>
                 </div>
+                <!-- groupe Réflexion : ce que la réflexion apporte (justes sans elle) et ce qu'elle coûte (temps) -->
+                <p v-if="group.id === 'thinking' && thinkStats[entry.model]" class="text-[11px] leading-snug text-bc-text-secondary" :title="thinkTitle(entry.model)">
+                  {{ thinkText(entry.model) }}
+                </p>
               </div>
             </template>
           </div>
@@ -415,6 +422,7 @@
                   <span class="truncate font-mono text-bc-text-secondary" :title="entry.model">{{ displayName(entry.model) }}</span>
                   <span class="shrink-0 rounded-md border border-bc-border px-1.5 font-mono text-[11px] text-bc-text-secondary" :title="providerTitle(comparisonByName[entry.model])">{{ providerOf(entry.model) }}</span>
                   <span v-if="!isInstalled(entry.model)" class="shrink-0 rounded-md border border-bc-border px-1.5 font-mono text-[11px] text-bc-text-secondary" :title="UNINSTALLED_TITLE">désinstallé</span>
+                  <span v-if="group.id === 'thinking' && thinkStats[entry.model]" class="truncate text-[11px] text-bc-text-secondary" :title="thinkTitle(entry.model)">{{ thinkText(entry.model) }}</span>
                 </span>
                 <span class="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
                   <ScoreSegments :score="entry.avgScore" :color="scoreBarBg(entry.avgScore)" size="sm" />
@@ -455,7 +463,7 @@ import { TrashIcon, ListBulletIcon, MagnifyingGlassIcon, PlusCircleIcon, Chevron
 import BenchmarkModelTestsModal from './BenchmarkModelTestsModal.vue'
 import ScoreSegments from './ScoreSegments.vue'
 import BenchmarkPowerWarning from './BenchmarkPowerWarning.vue'
-import { computeSuggestions, weightsText } from '~/composables/useModelSuggestions'
+import { computeSuggestions, weightsText, SUGGESTION_TIE } from '~/composables/useModelSuggestions'
 
 const { scoreColorClass, formatDuration, formatRunOptions } = useBenchmarkFormat()
 const { categoryCapability, categoryLabels, categoryIcons, knownCategories, capabilityGroupLabels, capabilityOrder, capabilityGroupIcons, defaultCategoryIcon, requiredCapabilities } = useTestCategories()
@@ -1025,6 +1033,56 @@ const categoryChips = computed(() => {
   }
   return out
 })
+
+// --- Tests de réflexion : les deux passages (think_compare, run_thinking_test() dans benchmark.py)
+// La note vient du passage AVEC réflexion ; le passage SANS dit ce qu'elle apporte (réponses justes sans elle) et
+// ce qu'elle coûte (temps). Deux cas que la note ne montre pas : le modèle ne réfléchit pas vraiment (aucun
+// caractère de réflexion avec `think: true`), ou ne sait pas couper sa réflexion (il réfléchit avec `think: false`
+// — vu sur qwen3:4b) : le passage « sans » ne compare alors rien.
+const thinkStats = computed(() => {
+  const out = {}
+  for (const m of filteredComparison.value) {
+    const tc = m.tests.filter((t) => !t.error && t.category === 'thinking' && t.think_compare).map((t) => t.think_compare)
+    if (!tc.length) continue
+    const both = tc.filter((c) => !c.without?.error && c.with?.elapsed_sec && c.without?.elapsed_sec)
+    const sum = (xs, f) => xs.reduce((s, c) => s + f(c), 0)
+    out[m.model] = {
+      total: tc.length,
+      withOk: tc.filter((c) => c.with?.correct).length,
+      withoutOk: tc.filter((c) => c.without?.correct).length,
+      withoutErr: tc.filter((c) => c.without?.error).length,
+      // durée totale avec / sans, sur les tests où les deux passages ont abouti
+      timeRatio: both.length ? sum(both, (c) => c.with.elapsed_sec) / sum(both, (c) => c.without.elapsed_sec) : null,
+      noThinking: tc.every((c) => !c.with?.thinking_chars),
+      cannotStop: tc.filter((c) => c.without?.thinking_chars > 0).length,
+      // passage avec réflexion sans réponse : coupé par le plafond de durée, ou limite de tokens atteinte en réfléchissant
+      cutOff: tc.filter((c) => !c.with?.correct && (c.with?.timed_out || c.with?.endless)).length,
+      limitSec: tc.find((c) => c.time_limit_sec)?.time_limit_sec ?? null,
+    }
+  }
+  return out
+})
+const fmtRatio = (r) => (r >= 1 ? `×${r.toFixed(1)}` : `÷${(1 / r).toFixed(1)}`)
+function thinkText(model) {
+  const s = thinkStats.value[model]
+  if (s.noThinking) return 'ne réfléchit pas vraiment (aucune réflexion émise)'
+  if (s.cannotStop > s.total / 2) return `ne sait pas couper sa réflexion · ${s.withOk}/${s.total} justes`
+  const time = s.timeRatio ? ` · temps ${fmtRatio(s.timeRatio)} avec` : ''
+  const cut = s.cutOff ? ` · ${s.cutOff} sans réponse (trop long)` : ''
+  return `${s.withOk}/${s.total} justes avec réflexion, ${s.withoutOk}/${s.total} sans${time}${cut}`
+}
+function thinkTitle(model) {
+  const s = thinkStats.value[model]
+  const parts = [`Avec réflexion : ${s.withOk}/${s.total} justes`, `sans : ${s.withoutOk}/${s.total}${s.withoutErr ? ` (${s.withoutErr} en erreur)` : ''}`]
+  if (s.timeRatio) parts.push(`durée totale avec / sans : ${fmtRatio(s.timeRatio)}`)
+  if (s.cutOff) {
+    const limit = s.limitSec ? `${Math.round(s.limitSec / 60)} min` : 'durée'
+    parts.push(`${s.cutOff} passage${s.cutOff > 1 ? 's' : ''} avec réflexion sans réponse : plafond de ${limit} ou limite de tokens atteint en réfléchissant — un échec sur cette machine, pas forcément une erreur de raisonnement`)
+  }
+  if (s.cannotStop) parts.push(`réfléchit encore sans réflexion sur ${s.cannotStop} test${s.cannotStop > 1 ? 's' : ''} (ne coupe pas sa réflexion)`)
+  if (s.noThinking) parts.push('aucun caractère de réflexion même avec la réflexion activée')
+  return parts.join(' · ')
+}
 
 // Ce que mesure chaque capacité : la « phrase » de sa carte
 const capabilityDescriptions = {

@@ -33,6 +33,43 @@ export const KNOWN_CATEGORIES = [
 
 type TestsBank = Record<string, TestBankEntry[]>;
 
+// Entrée de la banque à partir du corps d'une requête (création ou modification depuis « Gérer les tests ») : TOUS
+// les champs que benchmark.py lit, et seulement eux. Avant le 28/12, les routes recopiaient une liste figée d'avant le
+// RAG : modifier un test RAG depuis la WebUI effaçait ses extraits, mots-clés interdits et refus attendu.
+const strings = (v: unknown): string[] | undefined =>
+  Array.isArray(v) && v.every((x) => typeof x === 'string') && v.length ? v : undefined;
+const plainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+export function toBankEntry(test: Record<string, any>): TestBankEntry {
+  // forbidden gardé même vide (les tests RAG l'écrivent toujours, la banque ne change pas à l'enregistrement)
+  const forbidden = Array.isArray(test.checks?.forbidden) && test.checks.forbidden.every((x: unknown) => typeof x === 'string') ? test.checks.forbidden : undefined;
+  const passages = strings(test.passages);
+  const images = strings(test.images);
+  const calls = Array.isArray(test.expected_calls)
+    && test.expected_calls.every((c: unknown) => plainObject(c) && typeof c.name === 'string' && (c.args === undefined || plainObject(c.args)))
+    ? test.expected_calls : undefined;
+  return {
+    id: test.id,
+    label: test.label,
+    prompt: test.prompt,
+    checks: {
+      rules: strings(test.checks?.rules) ?? [],
+      judge_criteria: typeof test.checks?.judge_criteria === 'string' ? test.checks.judge_criteria : '',
+      ...(forbidden ? { forbidden } : {}),
+    },
+    ...(passages ? { passages } : {}),
+    ...(test.expect_refusal === true ? { expect_refusal: true } : {}),
+    ...(test.rules_only === true ? { rules_only: true } : {}),
+    ...(Array.isArray(test.tools) && test.tools.length ? { tools: test.tools } : {}),
+    ...(typeof test.expected_tool === 'string' && test.expected_tool ? { expected_tool: test.expected_tool } : {}),
+    ...(plainObject(test.expected_args) && Object.keys(test.expected_args).length ? { expected_args: test.expected_args } : {}),
+    ...(calls?.length ? { expected_calls: calls } : {}),
+    ...(test.expect_no_call === true ? { expect_no_call: true } : {}),
+    ...(typeof test.expected_answer === 'string' && test.expected_answer ? { expected_answer: test.expected_answer } : {}),
+    ...(images ? { images } : {}),
+  };
+}
+
 async function readBank(): Promise<TestsBank> {
   const raw = await readFile(TESTS_BANK_PATH, 'utf-8');
   return JSON.parse(raw);

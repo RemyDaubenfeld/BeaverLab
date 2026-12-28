@@ -142,7 +142,7 @@
                     <span :class="scoreColorClass(p.score)" class="font-medium">{{ p.score.toFixed(1) }}</span>
                   </template>
                   <span class="truncate"><template v-if="p.tps != null">{{ p.score != null ? '· ' : '' }}{{ p.tps }} tok/s</template>
-                  · {{ formatGo(p.size) }}</span>
+                  <template v-if="p.size">{{ p.score != null || p.tps != null ? '· ' : '' }}{{ formatGo(p.size) }}</template></span>
                 </span>
               </li>
             </ul>
@@ -523,7 +523,19 @@ const UNINSTALLED_TITLE = 'Plus disponible chez son fournisseur (supprimé, pres
 
 const uninstalledCount = computed(() => comparison.value.filter((m) => !isInstalled(m.model)).length)
 
-const suggestions = computed(() => computeSuggestions(comparison.value, modelList.value))
+// Suggestions parmi les modèles relançables de TOUS les fournisseurs (Ollama, presets llama.cpp, serveurs compatibles
+// OpenAI), sauf les services en ligne : vitesse dépendante du réseau, et l'usage visé est celui de cette machine
+// (comme pour les records « Le plus rapide » / « Compromis »).
+const runnableModels = computed(() => {
+  const list = (modelList.value ?? []).map((m) => ({ name: m.name, size: m.size, capabilities: m.capabilities ?? [] }))
+  for (const [name, p] of providerModels.value) {
+    if (comparisonByName.value[name]?.backend?.cloud) continue
+    const twin = p.ollamaModel && modelList.value?.find((m) => m.name === p.ollamaModel)
+    list.push({ name, size: twin?.size ?? p.localSize ?? null, capabilities: p.capabilities })
+  }
+  return list
+})
+const suggestions = computed(() => computeSuggestions(comparison.value, modelList.value ? runnableModels.value : null))
 const formatGo = (bytes) => `${(bytes / 1e9).toFixed(1)} Go`
 function usageTitle(s) {
   const parts = [`${s.candidates} modèle${s.candidates > 1 ? 's' : ''} installé${s.candidates > 1 ? 's' : ''} classé${s.candidates > 1 ? 's' : ''}`]
@@ -594,8 +606,13 @@ async function loadProviderModels() {
   try {
     const { groups } = await $fetch('/api/model/providers')
     configuredPrefixes.value = new Set(groups.map(prefixOf))
+    // taille : celle du jumeau d'Ollama (preset qui lit son fichier), sinon du GGUF local ; inconnue ailleurs
     providerModels.value = new Map(groups.flatMap((g) =>
-      g.models.filter((m) => m.in_server !== false).map((m) => [m.name, m.capabilities ?? []])))
+      g.models.filter((m) => m.in_server !== false).map((m) => [m.name, {
+        capabilities: m.capabilities ?? [],
+        ollamaModel: m.ollama_model ?? null,
+        localSize: m.local?.size ?? null,
+      }])))
     answeredPrefixes.value = new Set(groups.filter((g) => !g.error).map(prefixOf))
   } catch {
     providerModels.value = new Map()
@@ -606,7 +623,7 @@ async function loadProviderModels() {
 // capacités d'un modèle qu'on peut relancer maintenant, quel que soit son fournisseur ; null = pas relançable
 // (supprimé, preset disparu, fournisseur injoignable)
 function runnableCapabilities(name) {
-  if (backendOf(name)) return providerModels.value.get(name) ?? null
+  if (backendOf(name)) return providerModels.value.get(name)?.capabilities ?? null
   return modelList.value?.find((x) => x.name === name)?.capabilities ?? null
 }
 

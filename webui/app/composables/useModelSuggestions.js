@@ -74,7 +74,7 @@ function categoryMeans(tests) {
 
 /**
  * @param comparison  résultats du comparatif (un objet par modèle, avec ses tests)
- * @param modelList   modèles installés (/api/model : name, size, capabilities)
+ * @param modelList   modèles relançables, tous fournisseurs (name, size — null si inconnue —, capabilities)
  * @returns une entrée par usage : { usage, picks: [{ model, score, tps, size }], candidates, tooSlow }
  */
 export function computeSuggestions(comparison, modelList) {
@@ -87,7 +87,7 @@ export function computeSuggestions(comparison, modelList) {
     if (!usage.weights) {
       const picks = [...installed.values()]
         .filter((m) => hasCaps(m.name))
-        .sort((a, b) => a.size - b.size)
+        .sort((a, b) => (a.size ?? Infinity) - (b.size ?? Infinity))
         .slice(0, 1)
         .map((m) => ({ model: m.name, score: null, tps: null, size: m.size }))
       return { usage, picks, candidates: picks.length, tooSlow: 0 }

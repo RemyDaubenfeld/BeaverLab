@@ -327,6 +327,92 @@ def score_tool_call(tool_calls: list[dict], expected_tool: str) -> tuple[int, st
 
     return 5, f"Bon outil appelé ({expected_tool}) avec arguments : {arguments}", ""
 
+# Vérifications facultatives des tests d'outils (28/12) — absentes des deux premiers tests, notés comme avant :
+#   expected_args   {argument: valeur attendue} : chaîne « a|b » (l'une ou l'autre, casse et accents ignorés ;
+#                   « ~mot » = contient « mot »), nombre (à 1e-6 près), liste de nombres ; argument absent de
+#                   la table = libre
+#   expected_calls  [{name, args}] : plusieurs appels attendus dans la MÊME réponse (appels parallèles), dans
+#                   n'importe quel ordre
+#   expect_no_call  aucun outil n'est utile : le modèle doit répondre en texte
+def call_args(call: dict) -> dict:
+    args = (call.get("function") or {}).get("arguments") or {}
+    if isinstance(args, str):  # JSON brut (client qui ne l'a pas décodé, ou JSON invalide)
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return {}
+    return args if isinstance(args, dict) else {}
+
+def arg_matches(value, expected) -> bool:
+    if isinstance(expected, bool) or expected is None:
+        return value == expected
+    if isinstance(expected, (int, float)):
+        try:
+            return abs(float(value) - expected) < 1e-6
+        except (TypeError, ValueError):
+            return False
+    if isinstance(expected, list):
+        return isinstance(value, list) and len(value) == len(expected) and all(arg_matches(v, e) for v, e in zip(value, expected))
+    got = normalize_rag(str(value)).strip()
+    for variant in (v.strip() for v in str(expected).split("|")):
+        if variant.startswith("~") and normalize_rag(variant[1:]) in got:
+            return True
+        if normalize_rag(variant) == got:
+            return True
+    return False
+
+def args_report(args: dict, expected: dict) -> tuple[list[str], list[str]]:
+    """(arguments justes, arguments faux ou manquants « nom=valeur reçue »)."""
+    ok, bad = [], []
+    for name, exp in expected.items():
+        if name in args and arg_matches(args[name], exp):
+            ok.append(name)
+        else:
+            bad.append(f"{name}={json.dumps(args.get(name), ensure_ascii=False) if name in args else 'absent'}")
+    return ok, bad
+
+def score_tool_test(tool_calls: list[dict], response: str, test: dict) -> tuple[int, str, str]:
+    names = [(c.get("function") or {}).get("name", "") for c in tool_calls]
+    if test.get("expect_no_call"):
+        if tool_calls:
+            return 1, "", f"appelle un outil sans en avoir besoin ({', '.join(names)})"
+        if not response.strip():
+            return 1, "", "ni appel ni réponse"
+        return 5, "répond directement, sans appeler d'outil inutile", ""
+
+    if test.get("expected_calls"):
+        expected = test["expected_calls"]
+        remaining = list(tool_calls)
+        matched, missed = [], []
+        for exp in expected:
+            hit = next((c for c in remaining if (c.get("function") or {}).get("name") == exp["name"]
+                        and not args_report(call_args(c), exp.get("args") or {})[1]), None)
+            label = f"{exp['name']}({', '.join(f'{k}={v}' for k, v in (exp.get('args') or {}).items())})"
+            if hit:
+                remaining.remove(hit)
+                matched.append(label)
+            else:
+                missed.append(label)
+        if not tool_calls:
+            return 1, "", f"aucun outil appelé ({len(expected)} appels attendus)"
+        score = max(1, round(5 * len(matched) / len(expected)))
+        weaknesses = [f"manque : {'; '.join(missed)}"] if missed else []
+        if remaining:
+            score = max(1, score - 1)
+            weaknesses.append(f"appels en trop : {', '.join((c.get('function') or {}).get('name', '?') for c in remaining)}")
+        return score, f"appels justes : {'; '.join(matched)}" if matched else "", " ; ".join(weaknesses)
+
+    score, strengths, weaknesses = score_tool_call(tool_calls, test["expected_tool"])
+    expected_args = test.get("expected_args")
+    if not expected_args or score < 5:
+        return score, strengths, weaknesses
+    call = next(c for c in tool_calls if (c.get("function") or {}).get("name") == test["expected_tool"])
+    ok, bad = args_report(call_args(call), expected_args)
+    if not bad:
+        return 5, f"bon outil ({test['expected_tool']}), arguments justes : {', '.join(ok)}", ""
+    score = 4 if len(ok) >= len(bad) else 3
+    return score, f"bon outil ({test['expected_tool']})" + (f", justes : {', '.join(ok)}" if ok else ""), f"arguments faux ou manquants : {', '.join(bad)}"
+
 # ─── Scoring par juge LLM ────────────────────────────────────────────────────
 
 JUDGE_SYSTEM = """You are an objective evaluator of AI model responses.
@@ -967,6 +1053,8 @@ def benchmark_model(
             print(f"  [{test['id']}]{seed} {test['label']}... ", end="", flush=True)
 
         expected_tool = test.get("expected_tool")
+        # test d'outils, y compris sans outil attendu (« expect_no_call ») ou à plusieurs appels (« expected_calls »)
+        tool_test = bool(expected_tool or test.get("expect_no_call") or test.get("expected_calls"))
 
         if test_category(test) == "thinking":
             entry = run_thinking_test(client, target, test)
@@ -1011,7 +1099,7 @@ def benchmark_model(
         # Réponse vide (hors tests d'appel d'outils, où l'appel remplace le texte) : jamais notée par les
         # règles ni le juge — une règle « ne contient pas X » passe sur un texte vide, et le juge notait
         # jusqu'à 4/5 une réponse absente.
-        if not expected_tool and not run["response"].strip():
+        if not tool_test and not run["response"].strip():
             if run["done_reason"] == "length" and run["thinking_chars"]:
                 # Modèle à raisonnement coupé PENDANT sa réflexion : la limite de tokens compte aussi la
                 # réflexion (qwen3.5:4b : 4 742 caractères de réflexion, 0 de réponse, avec 1024 tokens max).
@@ -1034,10 +1122,10 @@ def benchmark_model(
         response = run["response"]
         checks = test["checks"]
 
-        if expected_tool:
+        if tool_test:
             # Tests "tool_calling" : scorés sur l'appel d'outil, pas sur le texte
-            # (voir score_tool_call() — pas de rule_score/judge_score ici)
-            final_score, strengths, weaknesses = score_tool_call(run["tool_calls"], expected_tool)
+            # (voir score_tool_test() — pas de rule_score/judge_score ici)
+            final_score, strengths, weaknesses = score_tool_test(run["tool_calls"], response, test)
             rule_score = None
             judge_result = None
         elif test_category(test) in RAG_CATEGORIES:

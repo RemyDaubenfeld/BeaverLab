@@ -126,6 +126,15 @@
           Schéma JSON des outils (tableau, format Ollama)
           <textarea v-model="form.toolsJson" rows="6" placeholder='[{"type":"function","function":{...}}]' class="mt-1 w-full px-3 py-2 rounded-bc bg-bc-surface-alt border border-bc-border text-sm text-bc-text-primary placeholder-bc-text-muted font-mono resize-y"></textarea>
         </label>
+        <label class="block text-xs text-bc-text-secondary mb-3">
+          Vérifications avancées (JSON, facultatif)
+          <textarea v-model="form.toolChecksJson" rows="4" placeholder='{"expected_args": {"city": "paris", "unit": "celsius"}}' class="mt-1 w-full px-3 py-2 rounded-bc bg-bc-surface-alt border border-bc-border text-sm text-bc-text-primary placeholder-bc-text-muted font-mono resize-y"></textarea>
+          <span class="block mt-1 text-bc-text-secondary normal-case">
+            <code class="font-mono">expected_args</code> : valeurs attendues des arguments (« a|b » l'une ou l'autre, « ~mot » contient, nombres exacts) ·
+            <code class="font-mono">expected_calls</code> : plusieurs appels dans la même réponse, <code class="font-mono">[{"name": …, "args": {…}}]</code> ·
+            <code class="font-mono">expect_no_call</code> : <code class="font-mono">true</code> si aucun outil n'est utile (nom de l'outil attendu alors vide).
+          </span>
+        </label>
       </template>
 
       <template v-if="isRag(form.category)">
@@ -228,6 +237,7 @@ const emptyForm = () => ({
   judgeCriteria: '',
   expectedAnswer: '',
   expectedTool: '',
+  toolChecksJson: '',
   toolsJson: '',
   images: '',
   passages: '',
@@ -252,6 +262,13 @@ watch(
 const formError = ref('')
 const saving = ref(false)
 
+// vérifications facultatives d'un test d'outils (score_tool_test() dans benchmark.py), éditées en JSON
+const TOOL_CHECK_KEYS = ['expected_args', 'expected_calls', 'expect_no_call']
+function toolChecksText(test) {
+  const checks = Object.fromEntries(TOOL_CHECK_KEYS.filter((k) => test[k] !== undefined).map((k) => [k, test[k]]))
+  return Object.keys(checks).length ? JSON.stringify(checks, null, 2) : ''
+}
+
 // catégories au format RAG : extraits de documents, mots-clés interdits, refus attendu (rag_security : consigne
 // cachée dans un extrait, voir score_rag() dans benchmark.py)
 const isRag = (category) => category === 'rag' || category === 'rag_security'
@@ -275,6 +292,7 @@ function startEdit(categoryId, test) {
     judgeCriteria: test.checks?.judge_criteria ?? '',
     expectedAnswer: test.expected_answer ?? '',
     expectedTool: test.expected_tool ?? '',
+    toolChecksJson: toolChecksText(test),
     toolsJson: test.tools ? JSON.stringify(test.tools, null, 2) : '',
     images: (test.images ?? []).join(', '),
     passages: (test.passages ?? []).join('\n---\n'),
@@ -295,6 +313,21 @@ async function submit() {
   if (!/^[a-z0-9_]+$/.test(form.id.trim())) {
     formError.value = "L'identifiant ne doit contenir que des lettres minuscules, chiffres et underscores."
     return
+  }
+
+  let toolChecks = {}
+  if (form.category === 'tool_calling' && form.toolChecksJson.trim()) {
+    try {
+      toolChecks = JSON.parse(form.toolChecksJson)
+    } catch {
+      formError.value = 'Les vérifications avancées ne sont pas un JSON valide.'
+      return
+    }
+    const unknown = Object.keys(toolChecks).filter((k) => !TOOL_CHECK_KEYS.includes(k))
+    if (typeof toolChecks !== 'object' || Array.isArray(toolChecks) || unknown.length) {
+      formError.value = `Vérifications avancées : un objet avec ${TOOL_CHECK_KEYS.join(', ')} seulement${unknown.length ? ` (inconnu : ${unknown.join(', ')})` : ''}.`
+      return
+    }
   }
 
   let tools
@@ -318,6 +351,7 @@ async function submit() {
     },
     ...(tools ? { tools } : {}),
     ...(form.expectedTool.trim() ? { expected_tool: form.expectedTool.trim() } : {}),
+    ...toolChecks,
     ...(form.expectedAnswer.trim() ? { expected_answer: form.expectedAnswer.trim() } : {}),
     ...(form.rulesOnly && !['rag', 'rag_security', 'tool_calling', 'thinking'].includes(form.category) ? { rules_only: true } : {}),
     ...(form.category === 'vision' && form.images.trim()

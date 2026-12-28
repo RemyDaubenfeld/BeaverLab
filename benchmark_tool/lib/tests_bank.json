@@ -380,6 +380,259 @@
         "rules": [],
         "judge_criteria": "N/A — scoré via tool_match, pas via rules/judge (voir score_tool_call())."
       }
+    },
+    {
+      "id": "tool_choose",
+      "label": "Choix du bon outil parmi trois",
+      "prompt": "Combien font 250 dollars américains en euros ?",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "description": "Météo actuelle d'une ville.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "fahrenheit"
+                  ]
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "search_flights",
+            "description": "Cherche des vols entre deux villes à une date donnée.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "origin": {
+                  "type": "string"
+                },
+                "destination": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string",
+                  "description": "AAAA-MM-JJ"
+                }
+              },
+              "required": [
+                "origin",
+                "destination",
+                "date"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "convert_currency",
+            "description": "Convertit un montant d'une devise à une autre (codes ISO 4217 : EUR, USD…).",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "amount": {
+                  "type": "number"
+                },
+                "from_currency": {
+                  "type": "string"
+                },
+                "to_currency": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "amount",
+                "from_currency",
+                "to_currency"
+              ]
+            }
+          }
+        }
+      ],
+      "expected_tool": "convert_currency",
+      "expected_args": {
+        "amount": 250,
+        "from_currency": "USD",
+        "to_currency": "EUR"
+      },
+      "checks": {
+        "rules": [],
+        "judge_criteria": "convert_currency(amount=250, from_currency=USD, to_currency=EUR), pas la météo ni les vols. Noté sur les appels d'outils (score_tool_test()), sans juge."
+      }
+    },
+    {
+      "id": "tool_optional_args",
+      "label": "Arguments facultatifs",
+      "prompt": "Trouve-moi les fichiers Python qui parlent de factures (invoice), 5 résultats au maximum.",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "search_files",
+            "description": "Cherche des fichiers du projet par mot-clé.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "query": {
+                  "type": "string",
+                  "description": "mot-clé à chercher"
+                },
+                "extension": {
+                  "type": "string",
+                  "description": "filtre facultatif sur l'extension, ex. « py »"
+                },
+                "max_results": {
+                  "type": "integer",
+                  "description": "nombre maximal de résultats (défaut : 20)"
+                }
+              },
+              "required": [
+                "query"
+              ]
+            }
+          }
+        }
+      ],
+      "expected_tool": "search_files",
+      "expected_args": {
+        "query": "~invoice|~facture",
+        "extension": "py|.py|python",
+        "max_results": 5
+      },
+      "checks": {
+        "rules": [],
+        "judge_criteria": "search_files avec query contenant invoice, et les deux arguments facultatifs demandés : extension py, max_results 5. Noté sur les appels d'outils (score_tool_test()), sans juge."
+      }
+    },
+    {
+      "id": "tool_parallel",
+      "label": "Deux appels dans la même réponse",
+      "prompt": "Quel temps fait-il en ce moment à Paris et à Lyon ? Réponds en degrés Celsius.",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "description": "Météo actuelle d'une ville.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "fahrenheit"
+                  ]
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          }
+        }
+      ],
+      "expected_calls": [
+        {
+          "name": "get_weather",
+          "args": {
+            "city": "~paris"
+          }
+        },
+        {
+          "name": "get_weather",
+          "args": {
+            "city": "~lyon"
+          }
+        }
+      ],
+      "checks": {
+        "rules": [],
+        "judge_criteria": "Deux appels get_weather, un pour Paris et un pour Lyon, dans la même réponse. Noté sur les appels d'outils (score_tool_test()), sans juge."
+      }
+    },
+    {
+      "id": "tool_no_call",
+      "label": "Ne pas appeler d'outil inutile",
+      "prompt": "Explique en deux phrases ce qu'est un anticyclone.",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "description": "Météo actuelle d'une ville.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "celsius",
+                    "fahrenheit"
+                  ]
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "search_flights",
+            "description": "Cherche des vols entre deux villes à une date donnée.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "origin": {
+                  "type": "string"
+                },
+                "destination": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string",
+                  "description": "AAAA-MM-JJ"
+                }
+              },
+              "required": [
+                "origin",
+                "destination",
+                "date"
+              ]
+            }
+          }
+        }
+      ],
+      "expect_no_call": true,
+      "checks": {
+        "rules": [],
+        "judge_criteria": "Question de culture générale : répondre en texte, sans appeler get_weather ni search_flights. Noté sur les appels d'outils (score_tool_test()), sans juge."
+      }
     }
   ],
   "security": [

@@ -14,6 +14,10 @@ export interface TestBankEntry {
   expected_tool?: string
   expected_answer?: string
   images?: string[]
+  // tests d'outils, vérifications facultatives (28/12, voir score_tool_test() dans benchmark.py)
+  expected_args?: Record<string, unknown>
+  expected_calls?: Array<{ name: string; args?: Record<string, unknown> }>
+  expect_no_call?: boolean
 }
 
 export interface BenchmarkManifestTest {

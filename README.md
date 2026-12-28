@@ -2,28 +2,234 @@
 
 ![status](https://img.shields.io/badge/status-work--in--progress-yellow)
 
-BeaverCode is a local-first AI stack built around [Ollama](https://ollama.com): a single Nuxt WebUI for managing local models and benchmarking them, with a coding agent harness (forked from OpenFox) planned as the next major piece.
+BeaverCode is a local-first AI workbench for a modest machine (developed on a laptop with a 4 GB GPU and 32 GB of RAM). It is one Nuxt WebUI that lets you:
+
+- manage local models in Ollama;
+- chat with them;
+- benchmark them;
+- compare them with the same models running in other engines (llama.cpp, any OpenAI-compatible server, free online APIs).
+
+A coding agent harness, forked from OpenFox, is the next major piece. It is not integrated yet.
+
+> The UI and the project notes are in French.
 
 ## Features
 
-**Model management** (WebUI, done)
-- Browse the Ollama library and pull models with live progress
-- Import a GGUF model from a URL, a local file, or one already on disk
-- Create custom models from reusable modelfile templates (parameters + system prompt)
-- Delete installed models
-- Filter the model list by capability (vision, tools, thinking, embedding...)
+### Models
 
-**Benchmark tool** (in progress)
-- Run prompt-based tests against local models and score results
+- **One list for every provider.** It shows Ollama models, llama.cpp presets and models from OpenAI-compatible servers. Each row shows that model's own benchmark score. You can filter by provider and by capability (vision, tools, thinking, embedding…).
+- **Download.** Browse the Ollama library and Hugging Face, then pull with live progress. Quantizations that Ollama cannot pull from Hugging Face are flagged with the reason (split GGUFs, non-llama.cpp names, side files such as `mmproj`).
+- **Import a local GGUF file.** The WebUI hashes it, uploads it as a blob and creates the model.
+- **Model details.** Edit parameters and the system prompt, copy, rename, load parameter presets (`~/.ollama/modelfiles/`). The VRAM estimate takes the KV cache type into account.
+- **Loaded models.** See what is loaded in Ollama and in each added provider, and unload it.
 
-**Coding agent harness** (planned)
-- Forked from OpenFox, will provide chat + MCP tool calling from the same WebUI
+### Chat
 
-## Stack
+- Conversations are saved to `webui/.data/conversations/`.
+- Sampling options are checked against the limits of each engine.
+- Markdown is rendered with code highlighting. HTML written by a model is never interpreted.
+- Only one engine uses the GPU at a time: the other is unloaded before the answer.
 
-- Frontend/backend: Nuxt 3 (Vue) + Nitro, talking directly to the Ollama API
-- MCP servers: custom tools in `mcp/`
+### Benchmark
+
+- **61 tests in 15 categories**:
+  - general tasks: code, chat, reasoning, instruction following, summarization, extraction, classification, data analysis, translation;
+  - code: security, code style;
+  - capability tests: tool calling, vision, thinking (run twice, thinking on then off);
+  - RAG: invented documents, scored by rules.
+- **Scoring.** Most tests are scored by rules, the rest by an LLM judge that stays in Ollama, on the CPU.
+- **Runs.** Pause and resume, re-run failed tests, edit the test bank from the UI.
+- **Three tabs:**
+  - **Tests**: start a run;
+  - **Comparatif**: leaderboard, provider badge, suggestions by use case;
+  - **Runs**: history.
+- **Measurement conditions** are stored with each result: power profile, engine version, RAM. Tokens per second are only comparable under the same conditions.
+- **Command line.** The same tool runs without the WebUI (see [Benchmark from the command line](#benchmark-from-the-command-line)).
+
+### Providers
+
+Ollama is always there: it stores the models and runs the judge. You can add other providers:
+
+| Type | What it is | What the WebUI does with it |
+|---|---|---|
+| **llama.cpp** | `llama-server` in router mode, one preset per model | Keeps `models.ini` in sync with your Ollama models and your own GGUF files. Edits presets (`n-cpu-moe`, `n-gpu-layers`, `ctx-size`, sampling). Restarts the container when needed. |
+| **OpenAI-compatible** | any server with `/v1/models` and `/v1/chat/completions` | Chat and benchmark. Reads capabilities from `/props` when the server provides it. Extra controls for Strata (unload/load, settings, model catalog). |
+| **Online service** | a free hosted API (OpenRouter `:free`, Groq, an Ollama tunnel on Kaggle…) | You declare the models and their capabilities by hand. The benchmark retries on HTTP 429/503/529, and online results are kept out of the speed records. |
+
+Why llama.cpp next to Ollama: `--n-cpu-moe` keeps the experts of a mixture-of-experts model in RAM, and attention plus KV cache on the GPU. On a 4 GB GPU this makes models like Qwen3-Coder 30B-A3B or Qwen4 35B-A3B usable. Ollama does not offer this.
+
+The **global provider** (Settings → Général) chooses which models the chat and the benchmark offer.
+
+### Settings, logs, monitoring
+
+- **Settings**: one tab each for general settings, benchmark defaults and the Ollama server, plus one tab per added provider. Every tab saves its own fields.
+- **Ollama server settings**: the `OLLAMA_*` variables can be edited from the WebUI when Ollama runs from a docker-compose with an `ollama.env` file (see below).
+- **Logs page**: one tab per source (Ollama, system journal, each provider container). Secrets in command lines are masked.
+- **Monitoring bar** on every page: CPU, RAM, GPU (with temperature), power profile.
+
+### Coding agent harness (planned)
+
+The harness is based on the OpenFox engine. It will provide:
+- tool calling through MCP servers;
+- agents with restricted tools;
+- context compaction;
+- a Harness tab in the same WebUI.
+
+Not started in the WebUI yet.
+
+## Requirements
+
+- **Linux** (developed on Ubuntu). The logs page also has Windows and macOS sources, which are untested.
+- **Node.js** 20 or newer (developed with 24). **Python** 3.11 or newer with `httpx`.
+- **Ollama**, ideally in Docker. **Docker** is also needed for llama.cpp, for editing Ollama's settings and for container logs.
+- **NVIDIA GPU** recommended. Everything also runs on the CPU, slowly.
+
+## Installation
+
+### 1. Ollama
+
+Any Ollama install works. To edit its settings from the WebUI, run it from a docker-compose service that loads an env file, for example:
+
+```yaml
+services:
+  ollama:
+    image: ollama/ollama
+    container_name: ollama
+    env_file: [ollama.env]          # OLLAMA_* variables only, written by the WebUI
+    ports: ["127.0.0.1:11434:11434"]
+    volumes: [~/.ollama:/root/.ollama]
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+```
+
+Recommended for a small GPU, in `ollama.env`:
+
+```ini
+OLLAMA_FLASH_ATTENTION=1
+OLLAMA_KV_CACHE_TYPE=q8_0
+```
+
+The WebUI finds `ollama.env` next to the docker-compose file, using the container's compose labels. Without this file, the Ollama tab is read-only.
+
+### 2. WebUI
+
+```bash
+cd webui
+npm install
+npm run dev        # http://localhost:3000
+```
+
+For production: `npm run build`, then `node .output/server/index.mjs`.
+
+### 3. Benchmark
+
+```bash
+pip install httpx          # add --break-system-packages on Debian/Ubuntu's system Python
+```
+
+The LLM judge is an Ollama model named `benchmark-judge` (override with `BENCHMARK_JUDGE`). It must be text-only: a multimodal judge crashes when its vision projector is offloaded to the CPU. It is forced onto the CPU so it never competes with the tested model for VRAM.
+
+```bash
+cat > judge.modelfile <<'EOF'
+FROM qwen2.5:3b
+SYSTEM """You are a strict evaluator of AI model responses. Output ONLY a JSON object:
+{"score": <1-5>, "strengths": "<one sentence>", "weaknesses": "<one sentence or 'none'>"}"""
+PARAMETER temperature 0.1
+PARAMETER num_gpu 0
+EOF
+ollama pull qwen2.5:3b && ollama create benchmark-judge -f judge.modelfile
+```
+
+The judge model can also be chosen in Settings → Benchmark.
+
+### 4. llama.cpp (optional)
+
+Run `llama-server` in router mode with a presets file. The file locations are up to you: the WebUI finds them with `docker inspect`. Four conditions apply:
+
+1. `--models-preset` points to a `models.ini` mounted from the host and **writable by the user running the WebUI**. The WebUI writes it, and keeps a `models.ini.bak` copy.
+2. The folder of your own GGUF files is mounted at **`/models`**.
+3. Ollama's blobs are mounted from a host path ending in **`models/blobs`**, so presets read Ollama's files without copying them.
+4. The container name is entered in the provider form (Settings → Général → add a llama.cpp provider).
+
+```yaml
+  llama-server:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    container_name: llama-server
+    ports: ["127.0.0.1:11435:8080"]
+    volumes:
+      - ~/.llamacpp/models:/models:ro
+      - ~/.llamacpp/models.ini:/models.ini:ro    # read-only for the container; the WebUI writes the host file
+      - ~/.ollama/models/blobs:/ollama:ro
+    environment:
+      - LLAMA_API_KEY=${LLAMA_API_KEY}            # optional; enter the same key in the provider form
+    command: --host 0.0.0.0 --port 8080 --models-preset /models.ini --models-max 1
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+```
+
+Once the provider is added, every text model in Ollama gets a preset. The preset is created with the model and removed when no model uses its file anymore. MoE models start with all experts in RAM (`n-cpu-moe` = layer count). GGUF files dropped in `/models` get their own preset, read from the file header. Presets you write by hand are kept.
+
+`llama-server` reads `models.ini` only at startup. The WebUI shows a banner with a restart button when the file is newer than the container.
+
+## Benchmark from the command line
+
+```bash
+python benchmark_tool/benchmark.py --list-models
+python benchmark_tool/benchmark.py --models qwen3:8b gemma4:e4b
+python benchmark_tool/benchmark.py --models qwen3:8b --temperature 0.7 --num-ctx model --num-predict 2048 --seed 42
+python benchmark_tool/benchmark.py --plan '{"qwen3:8b": ["chat_explain"]}'          # chosen tests per model
+python benchmark_tool/benchmark.py --models llama.cpp/qwen4-35b-a3b-q3ks            # a llama.cpp preset
+python benchmark_tool/benchmark.py --manifest                                       # list of tests, as JSON
+```
+
+- Without `--tests` or `--plan`, every test the model is capable of runs.
+- Defaults (options, judge) come from the WebUI settings.
+- A run is written to `benchmark_tool/results/run_<date>.json` and merged into the leaderboard (`benchmark_tool/leaderboard.json`). It shows up in the WebUI.
+
+## Configuration
+
+| Variable | Used by | Default |
+|---|---|---|
+| `OLLAMA_BASE_URL` | benchmark | `http://localhost:11434` (the WebUI passes its own setting) |
+| `LLAMACPP_BASE_URL`, `LLAMACPP_API_KEY` | benchmark | `http://localhost:11435` (the WebUI passes the first llama.cpp provider) |
+| `BENCHMARK_JUDGE` | benchmark | `benchmark-judge:latest` |
+| `BENCHMARK_TEMPERATURE`, `BENCHMARK_NUM_CTX`, `BENCHMARK_NUM_PREDICT`, `BENCHMARK_SEED`, `BENCHMARK_THINKING_TIME_LIMIT` | benchmark | see `benchmark_tool/lib/config.py` |
+| `BENCHMARK_PYTHON_BIN` | WebUI | `python3` |
+| `OLLAMA_DOCKER_CONTAINER` | WebUI | `ollama` |
+| `OLLAMA_ENV_FILE` | WebUI | `ollama.env` next to Ollama's docker-compose file |
+
+The Ollama address, the providers and the defaults are set in the WebUI and saved to `webui/.data/settings.json`.
+
+**API keys** are stored in that file in plain text. They are never sent to the browser, and they reach the benchmark through environment variables or the file, never as command-line arguments. Keep `webui/.data/` out of version control; it is already in `.gitignore`.
+
+## Project layout
+
+```text
+webui/                Nuxt 4 + Vue 3 + Tailwind v4
+  app/pages/          chat (webui), models, benchmark, settings, logs, plugins (harness, empty for now)
+  app/components/     grouped by page
+  server/api/         Nitro endpoints (models, chat, benchmark, providers, settings, logs…)
+  server/services/    the logic: Ollama, providers, llama.cpp presets, GGUF header reader, Strata, benchmark runner…
+  shared/             code used by both the page and the server (chat option limits)
+benchmark_tool/
+  benchmark.py        CLI and scoring
+  client/             clients for Ollama, llama-server and OpenAI-compatible servers
+  lib/                config, test bank (tests_bank.json), metrics, exports
+  assets/vision/      generated images for the vision tests
+```
+
+There are two deliberate backends behind one frontend:
+- **Model management** is TypeScript in `webui/server/`, calling Ollama's HTTP API directly.
+- **The benchmark** is the Python script, started by the WebUI as a subprocess. It streams one JSON event per line.
+
+`CLAUDE.md` describes the architecture in detail (in French).
 
 ## Status
 
-Early and actively evolving.
+Work in progress:
+- model management, chat, benchmark and providers work day to day;
+- next steps: the coding agent harness (engine, MCP servers, agents), then a VSCodium extension.

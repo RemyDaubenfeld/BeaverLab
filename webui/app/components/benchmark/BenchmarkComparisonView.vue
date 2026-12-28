@@ -73,25 +73,56 @@
         </div>
       </div>
 
+      <!-- Records : meilleure note, plus rapide, meilleur compromis — parmi les modèles installés assez testés
+           (voir highlights) ; même langage de carte que les suggestions -->
+      <div v-if="highlights.length" class="mb-4 grid grid-cols-1 md:grid-cols-3 gap-2">
+        <div
+          v-for="h in highlights"
+          :key="h.id"
+          class="min-w-0 rounded-bc border-2 border-l-4 border-bc-border-strong bg-bc-surface px-3 py-2 shadow-bc-hard-sm"
+          :class="h.accent"
+          :title="h.title"
+        >
+          <div class="font-display flex items-center gap-1.5 text-sm font-semibold text-bc-orange-light mb-1">
+            <component :is="h.icon" class="w-4 h-4 shrink-0 text-bc-orange" />
+            {{ h.label }}
+          </div>
+          <span class="flex min-w-0 items-center gap-2 text-xs">
+            <span class="truncate font-mono text-bc-text-primary" :title="h.model.model">{{ displayName(h.model.model) }}</span>
+            <span class="shrink-0 rounded-bc border border-bc-border px-1.5 text-[11px] text-bc-text-secondary" :title="providerTitle(h.model)">{{ providerOf(h.model.model) }}</span>
+          </span>
+          <span class="mt-0.5 flex items-center gap-1.5 whitespace-nowrap font-mono text-xs text-bc-text-secondary">
+            <ScoreSegments :score="h.model.avg_score" :color="scoreBarBg(h.model.avg_score)" size="sm" />
+            <span :class="scoreColorClass(h.model.avg_score)" class="font-medium">{{ h.model.avg_score.toFixed(2) }}</span>
+            · {{ h.model.avg_tokens_per_sec }} tok/s · {{ h.model.total_tests }} tests
+          </span>
+        </div>
+      </div>
+
       <!-- Suggestions par usage (voir useModelSuggestions.js) : modèles installés seulement -->
       <div v-if="comparison.length > 0 && modelList" class="mb-5">
         <h3 class="font-display text-xs font-medium uppercase tracking-wide text-bc-text-secondary mb-2">Suggestions par usage</h3>
         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2">
-          <div v-for="s in suggestions" :key="s.usage.id" class="rounded-bc border-2 border-bc-border-strong bg-bc-surface px-3 py-2 shadow-bc-hard-sm">
-            <div class="font-display flex items-center gap-1.5 text-sm font-semibold text-bc-text-primary mb-1">
+          <!-- même langage que les cartes du comparatif, en plus petit : liseré + icône d'accent (orange, jamais
+               vert/ambre/rouge, réservés à la qualité de la note), note en segments -->
+          <div v-for="s in suggestions" :key="s.usage.id" class="rounded-bc border-2 border-l-4 border-bc-border-strong border-l-bc-orange bg-bc-surface px-3 py-2 shadow-bc-hard-sm">
+            <div class="font-display flex items-center gap-1.5 text-sm font-semibold text-bc-orange-light mb-1.5">
               <component :is="s.usage.icon" class="w-4 h-4 shrink-0 text-bc-orange" />
               {{ s.usage.label }}
             </div>
             <p v-if="!s.picks.length" class="text-xs text-bc-text-secondary">
               Aucun modèle installé n'a été testé pour cet usage<template v-if="s.tooSlow"> ({{ s.tooSlow }} écarté{{ s.tooSlow > 1 ? 's' : '' }}, trop lent{{ s.tooSlow > 1 ? 's' : '' }})</template>.
             </p>
-            <ul v-else class="space-y-1">
+            <ul v-else class="space-y-1.5">
               <li v-for="p in s.picks" :key="p.model" class="text-xs">
                 <span class="block truncate font-mono text-bc-text-primary" :title="p.model">{{ p.model }}</span>
-                <span class="block whitespace-nowrap font-mono text-bc-text-secondary">
-                  <span v-if="p.score != null" :class="scoreColorClass(p.score)" class="font-medium">{{ p.score.toFixed(1) }}</span>
-                  <template v-if="p.tps != null"> · {{ p.tps }} tok/s</template>
-                  · {{ formatGo(p.size) }}
+                <span class="flex items-center gap-1.5 whitespace-nowrap font-mono text-bc-text-secondary">
+                  <template v-if="p.score != null">
+                    <ScoreSegments :score="p.score" :color="scoreBarBg(p.score)" size="sm" />
+                    <span :class="scoreColorClass(p.score)" class="font-medium">{{ p.score.toFixed(1) }}</span>
+                  </template>
+                  <span class="truncate"><template v-if="p.tps != null">{{ p.score != null ? '· ' : '' }}{{ p.tps }} tok/s</template>
+                  · {{ formatGo(p.size) }}</span>
                 </span>
               </li>
             </ul>
@@ -116,6 +147,22 @@
           <input v-model="showUninstalled" type="checkbox" class="accent-bc-orange" />
           Afficher les modèles désinstallés ({{ uninstalledCount }})
         </label>
+        <div v-if="comparisonMode === 'global'" class="ml-auto flex items-center gap-2">
+          <span class="text-xs text-bc-text-secondary">Trier par</span>
+          <div class="flex rounded-bc border-2 border-bc-border-strong overflow-hidden">
+            <button
+              v-for="o in sortOptions"
+              :key="o.id"
+              @click="sortBy = o.id"
+              :title="o.title"
+              :aria-pressed="sortBy === o.id"
+              class="font-display px-3 py-1 text-xs cursor-pointer"
+              :class="sortBy === o.id ? 'bg-bc-orange text-bc-ink' : 'text-bc-text-secondary hover:bg-bc-surface-alt'"
+            >
+              {{ o.label }}
+            </button>
+          </div>
+        </div>
       </div>
 
       <div v-if="comparisonMode === 'capability' && allCapabilityGroups.length > 1" class="flex items-center gap-1.5 flex-wrap mb-3">
@@ -166,81 +213,159 @@
       <p v-else-if="comparison.length === 0" class="text-sm text-bc-text-secondary">Pas encore de modèle testé.</p>
       <p v-else-if="filteredComparison.length === 0" class="text-sm text-bc-text-secondary">Aucun modèle ne correspond à « {{ modelSearch }} ».</p>
 
-      <div v-else class="max-h-[60vh] overflow-y-auto pr-1">
-      <!-- Vue globale : une paire de barres (score, tok/s) par modèle -->
-      <div v-if="comparisonMode === 'global'" class="space-y-3">
-        <div v-for="m in filteredComparison" :key="m.model" class="rounded-bc border border-bc-border bg-bc-surface-alt px-3 py-2">
-          <div class="flex items-center justify-between text-sm mb-1.5">
-            <span class="flex min-w-0 items-center gap-2">
-              <span class="font-mono text-bc-text-primary truncate" :title="m.model">{{ displayName(m.model) }}</span>
-              <span class="shrink-0 rounded-bc border border-bc-border px-1.5 text-[11px] text-bc-text-secondary" :title="providerTitle(m)">{{ providerOf(m.model) }}</span>
-              <span v-if="!isInstalled(m.model)" class="shrink-0 rounded-bc border border-bc-border px-1.5 text-[11px] text-bc-text-secondary" title="Supprimé d'Ollama : résultats gardés pour l'historique, plus de tests possibles">désinstallé</span>
+      <div v-else class="max-h-[60vh] overflow-y-auto pr-1 pb-1">
+      <!-- Vue globale : une carte par modèle — en-tête (nom, fournisseur, note en segments), une phrase (verdict,
+           vitesse, nombre de tests) et une étiquette par catégorie testée, pour voir forces et trous d'un coup d'œil -->
+      <div v-if="comparisonMode === 'global'" class="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        <article v-for="m in sortedComparison" :key="m.model" class="min-w-0 rounded-bc border-2 border-bc-border-strong bg-bc-surface px-3 py-2.5 shadow-bc-hard-sm">
+          <div class="flex items-center gap-2">
+            <span class="flex min-w-0 flex-1 items-center gap-2">
+              <span class="truncate font-mono text-sm font-medium text-bc-text-primary" :title="m.model">{{ displayName(m.model) }}</span>
+              <span class="shrink-0 rounded-md border border-bc-border bg-bc-surface-alt px-1.5 font-mono text-[11px] text-bc-text-secondary" :title="providerTitle(m)">{{ providerOf(m.model) }}</span>
+              <span v-if="!isInstalled(m.model)" class="shrink-0 rounded-md border border-bc-border px-1.5 font-mono text-[11px] text-bc-text-secondary" title="Supprimé d'Ollama : résultats gardés pour l'historique, plus de tests possibles">désinstallé</span>
             </span>
-            <span class="flex items-center gap-2">
-              <span :class="scoreColorClass(m.avg_score)" class="text-xs font-medium">
-                {{ m.avg_score }}/5 — {{ m.verdict }}
-                <span class="text-bc-text-secondary font-normal">({{ m.total_tests }} test{{ m.total_tests > 1 ? 's' : '' }})</span>
-              </span>
+            <span class="flex shrink-0 items-center gap-1.5">
+              <ScoreSegments :score="m.avg_score" :color="scoreBarBg(m.avg_score)" />
+              <span class="font-mono text-sm font-semibold" :class="scoreColorClass(m.avg_score)">{{ m.avg_score }}<span class="text-xs font-normal text-bc-text-secondary">/5</span></span>
+            </span>
+            <span class="flex shrink-0 items-center">
               <button
                 v-if="missingByModel[m.model]"
                 @click="completing = m.model"
                 :disabled="running"
                 :title="`Compléter ${missingByModel[m.model].length} test${missingByModel[m.model].length > 1 ? 's' : ''} manquant${missingByModel[m.model].length > 1 ? 's' : ''}`"
-                class="flex items-center gap-0.5 p-1 rounded-md text-bc-green hover:text-bc-text-primary hover:bg-bc-surface disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                class="flex items-center gap-0.5 p-1 rounded-md text-bc-green hover:text-bc-text-primary hover:bg-bc-surface-alt disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 <PlusCircleIcon class="w-4 h-4" />
                 <span class="font-mono text-xs">{{ missingByModel[m.model].length }}</span>
               </button>
-              <button @click="viewingTestsModel = m.model" title="Voir le détail des tests" class="p-1 rounded-md text-bc-text-secondary hover:text-bc-text-primary hover:bg-bc-surface cursor-pointer">
+              <button @click="viewingTestsModel = m.model" title="Voir le détail des tests" class="p-1 rounded-md text-bc-text-secondary hover:text-bc-text-primary hover:bg-bc-surface-alt cursor-pointer">
                 <ListBulletIcon class="w-4 h-4" />
               </button>
-              <button @click="removeModelFromComparison(m.model)" :disabled="deletingModel === m.model" title="Retirer du comparatif" class="p-1 rounded-md text-bc-danger/80 hover:text-bc-danger hover:bg-bc-surface disabled:opacity-40 cursor-pointer">
+              <button @click="removeModelFromComparison(m.model)" :disabled="deletingModel === m.model" title="Retirer du comparatif" class="p-1 rounded-md text-bc-danger/80 hover:text-bc-danger hover:bg-bc-surface-alt disabled:opacity-40 cursor-pointer">
                 <TrashIcon class="w-4 h-4" />
               </button>
             </span>
           </div>
-          <div class="flex items-center gap-2 mb-1">
-            <span class="w-14 shrink-0 text-xs text-bc-text-secondary">Score</span>
-            <div class="h-2 flex-1 rounded-full bg-bc-surface-alt border border-bc-border overflow-hidden">
-              <div class="h-full rounded-full" :class="scoreBarBg(m.avg_score)" :style="{ width: (m.avg_score / 5) * 100 + '%' }" />
-            </div>
+
+          <!-- la « phrase » de la carte : verdict, vitesse (avec sa barre relative au plus rapide), volume de tests -->
+          <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            <span class="font-medium" :class="scoreColorClass(m.avg_score)">{{ m.verdict }}</span>
+            <span class="text-bc-text-muted" aria-hidden="true">·</span>
+            <span class="flex items-center gap-1.5" :title="`Vitesse moyenne, relative au modèle le plus rapide du comparatif (${maxTokensPerSec} tok/s)`">
+              <span class="h-1.5 w-16 overflow-hidden rounded-full border border-bc-border bg-bc-surface-alt">
+                <span class="block h-full rounded-full bg-bc-info" :style="{ width: tokensBarWidth(m.avg_tokens_per_sec) + '%' }" />
+              </span>
+              <span class="font-mono text-bc-text-secondary">{{ m.avg_tokens_per_sec }} tok/s</span>
+            </span>
+            <span class="text-bc-text-muted" aria-hidden="true">·</span>
+            <span class="font-mono text-bc-text-secondary">{{ m.total_tests }} test{{ m.total_tests > 1 ? 's' : '' }}</span>
           </div>
-          <div class="flex items-center gap-2">
-            <span class="w-14 shrink-0 text-xs text-bc-text-secondary">Tok/s</span>
-            <div class="h-2 flex-1 rounded-full bg-bc-surface-alt border border-bc-border overflow-hidden">
-              <div class="h-full rounded-full bg-bc-info" :style="{ width: tokensBarWidth(m.avg_tokens_per_sec) + '%' }" />
-            </div>
-            <span class="w-16 shrink-0 text-right text-xs text-bc-text-secondary font-mono">{{ m.avg_tokens_per_sec }} tok/s</span>
+
+          <div v-if="categoryChips[m.model]?.length" class="mt-2 flex flex-wrap gap-1.5">
+            <span
+              v-for="c in categoryChips[m.model]"
+              :key="c.id"
+              class="inline-flex items-center gap-1 rounded-md border border-bc-border bg-bc-surface-alt px-1.5 py-0.5 text-[11px]"
+              :title="`${c.label} : ${c.count} test${c.count > 1 ? 's' : ''}, moyenne ${c.score.toFixed(1)}/5`"
+            >
+              <component :is="categoryIcons[c.id] ?? defaultCategoryIcon" class="w-3 h-3 shrink-0 text-bc-text-muted" />
+              <span class="text-bc-text-secondary">{{ c.label }}</span>
+              <span class="font-mono font-medium" :class="scoreColorClass(c.score)">{{ c.score.toFixed(1) }}</span>
+            </span>
           </div>
-        </div>
+        </article>
       </div>
 
-      <!-- Vue par capacité : un groupe de barres (une par modèle) pour chaque capacité,
-           filtrable sur une seule capacité via capabilityFilter -->
-      <div v-else class="space-y-5">
+      <!-- Vue par capacité : une carte par capacité (filtrable via capabilityFilter / subcategoryFilter) — en-tête
+           à l'accent de la capacité, une phrase sur ce qu'elle mesure, le podium des 3 premiers en nœuds reliés,
+           et le reste du classement replié -->
+      <div v-else class="space-y-4">
         <p v-if="filteredCapabilityBreakdown.length === 0" class="text-sm text-bc-text-secondary">Pas de résultat pour cette capacité.</p>
-        <div v-for="group in filteredCapabilityBreakdown" :key="group.id">
-          <h3 class="font-display flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-bc-text-secondary mb-1.5">
-            <component :is="capabilityGroupIcons[group.id] ?? defaultCategoryIcon" class="w-4 h-4 shrink-0" />
-            {{ capabilityGroupLabels[group.id] ?? group.id }}
-            <template v-if="group.subcategory">· {{ categoryLabels[group.subcategory] ?? group.subcategory }}</template>
-          </h3>
-          <div class="space-y-2">
-            <div v-for="entry in group.entries" :key="entry.model" class="rounded-bc border border-bc-border bg-bc-surface-alt px-3 py-1.5">
-              <div class="flex items-center justify-between gap-2 text-xs mb-1">
-                <span class="flex min-w-0 items-center gap-2">
+        <article
+          v-for="group in filteredCapabilityBreakdown"
+          :key="groupKey(group)"
+          class="rounded-bc border-2 border-l-4 border-bc-border-strong bg-bc-surface px-3 py-3 shadow-bc-hard-sm"
+          :class="accentOf(group.id).border"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <component :is="capabilityGroupIcons[group.id] ?? defaultCategoryIcon" class="w-5 h-5 shrink-0" :class="accentOf(group.id).icon" />
+            <h3 class="font-display text-base font-semibold" :class="accentOf(group.id).title">
+              {{ capabilityGroupLabels[group.id] ?? group.id }}
+              <template v-if="group.subcategory"><span class="text-bc-text-secondary">·</span> {{ categoryLabels[group.subcategory] ?? group.subcategory }}</template>
+            </h3>
+            <span class="rounded-md border border-bc-border bg-bc-surface-alt px-1.5 font-mono text-[11px] text-bc-text-secondary">
+              {{ group.entries.length }} modèle{{ group.entries.length > 1 ? 's' : '' }} · {{ groupTestCount(group) }} test{{ groupTestCount(group) > 1 ? 's' : '' }}
+            </span>
+            <span class="ml-auto flex shrink-0 items-center gap-1.5" :title="`Meilleure note : ${displayName(group.entries[0].model)}`">
+              <ScoreSegments :score="group.entries[0].avgScore" :color="scoreBarBg(group.entries[0].avgScore)" />
+              <span class="font-mono text-sm font-semibold" :class="scoreColorClass(group.entries[0].avgScore)">{{ group.entries[0].avgScore.toFixed(1) }}<span class="text-xs font-normal text-bc-text-secondary">/5</span></span>
+            </span>
+          </div>
+          <p class="mt-1 text-xs text-bc-text-secondary">
+            {{ group.subcategory ? `Tests de la sous-catégorie ${categoryLabels[group.subcategory] ?? group.subcategory} uniquement.` : capabilityDescriptions[group.id] }}
+          </p>
+
+          <!-- podium : les 3 premiers en nœuds reliés par un trait (côte à côte sur grand écran, empilés sinon) -->
+          <div class="mt-3 flex flex-col gap-2 md:flex-row md:items-stretch md:gap-0">
+            <template v-for="(entry, i) in group.entries.slice(0, 3)" :key="entry.model">
+              <span v-if="i > 0" class="hidden md:block w-5 shrink-0 self-center h-0.5 bg-bc-border" aria-hidden="true" />
+              <div
+                class="flex min-w-0 flex-1 flex-col gap-1 rounded-bc border-2 bg-bc-surface-alt px-2.5 py-2"
+                :class="entry.rank === 1 ? 'border-bc-orange shadow-bc-hard-sm' : 'border-bc-border'"
+              >
+                <div class="flex min-w-0 items-center gap-1.5 text-xs">
                   <span
-                    class="shrink-0 w-6 text-right font-mono"
+                    class="shrink-0 font-mono"
                     :class="entry.rank === 1 ? 'font-semibold text-bc-orange-light' : 'text-bc-text-secondary'"
                     :title="entry.rank === 1 ? `Meilleur modèle en ${group.label}` : `${entry.rank}e en ${group.label}`"
                   >#{{ entry.rank }}</span>
+                  <span class="truncate font-mono text-bc-text-primary" :title="entry.model">{{ displayName(entry.model) }}</span>
+                  <span class="ml-auto flex shrink-0 items-center">
+                    <button @click="viewingTestsModel = entry.model" title="Voir le détail des tests" class="p-0.5 rounded-md text-bc-text-secondary hover:text-bc-text-primary hover:bg-bc-surface cursor-pointer">
+                      <ListBulletIcon class="w-3.5 h-3.5" />
+                    </button>
+                    <button @click="removeModelFromComparison(entry.model)" :disabled="deletingModel === entry.model" title="Retirer du comparatif" class="p-0.5 rounded-md text-bc-danger/80 hover:text-bc-danger hover:bg-bc-surface disabled:opacity-40 cursor-pointer">
+                      <TrashIcon class="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                </div>
+                <div class="flex flex-wrap items-center gap-1">
+                  <span class="rounded-md border border-bc-border px-1.5 font-mono text-[11px] text-bc-text-secondary" :title="providerTitle(comparisonByName[entry.model])">{{ providerOf(entry.model) }}</span>
+                  <span v-if="!isInstalled(entry.model)" class="rounded-md border border-bc-border px-1.5 font-mono text-[11px] text-bc-text-secondary" title="Supprimé d'Ollama : résultats gardés pour l'historique, plus de tests possibles">désinstallé</span>
+                </div>
+                <div class="mt-auto flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs">
+                  <ScoreSegments :score="entry.avgScore" :color="scoreBarBg(entry.avgScore)" size="sm" />
+                  <span class="font-semibold" :class="scoreColorClass(entry.avgScore)">{{ entry.avgScore.toFixed(1) }}/5</span>
+                  <span class="text-bc-text-secondary">· {{ entry.avgTokensPerSec.toFixed(1) }} tok/s</span>
+                  <span class="text-bc-text-secondary">· {{ entry.testCount }} test{{ entry.testCount > 1 ? 's' : '' }}</span>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <!-- rang 4 et suivants : repliés, le podium suffit le plus souvent ; liste compacte une fois dépliés -->
+          <template v-if="group.entries.length > 3">
+            <button
+              @click="toggleGroup(group)"
+              :aria-expanded="expandedGroups.has(groupKey(group))"
+              class="mt-2.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-bc-text-secondary hover:text-bc-text-primary hover:bg-bc-surface-alt cursor-pointer"
+            >
+              <ChevronDownIcon class="w-3.5 h-3.5 transition-transform" :class="expandedGroups.has(groupKey(group)) ? 'rotate-180' : ''" />
+              {{ expandedGroups.has(groupKey(group)) ? 'Masquer' : 'Voir' }} les {{ group.entries.length - 3 }} autre{{ group.entries.length - 3 > 1 ? 's' : '' }}
+            </button>
+            <div v-if="expandedGroups.has(groupKey(group))" class="mt-1.5 space-y-1">
+              <div v-for="entry in group.entries.slice(3)" :key="entry.model" class="flex items-center justify-between gap-2 rounded-md border border-bc-border bg-bc-surface-alt px-2.5 py-1 text-xs">
+                <span class="flex min-w-0 items-center gap-2">
+                  <span class="shrink-0 w-6 text-right font-mono text-bc-text-secondary" :title="`${entry.rank}e en ${group.label}`">#{{ entry.rank }}</span>
                   <span class="truncate font-mono text-bc-text-secondary" :title="entry.model">{{ displayName(entry.model) }}</span>
-                  <span class="shrink-0 rounded-bc border border-bc-border px-1.5 text-[11px] text-bc-text-secondary" :title="providerTitle(comparisonByName[entry.model])">{{ providerOf(entry.model) }}</span>
-                  <span v-if="!isInstalled(entry.model)" class="shrink-0 rounded-bc border border-bc-border px-1.5 text-[11px] text-bc-text-secondary">désinstallé</span>
+                  <span class="shrink-0 rounded-md border border-bc-border px-1.5 font-mono text-[11px] text-bc-text-secondary" :title="providerTitle(comparisonByName[entry.model])">{{ providerOf(entry.model) }}</span>
+                  <span v-if="!isInstalled(entry.model)" class="shrink-0 rounded-md border border-bc-border px-1.5 font-mono text-[11px] text-bc-text-secondary" title="Supprimé d'Ollama : résultats gardés pour l'historique, plus de tests possibles">désinstallé</span>
                 </span>
-                <span class="shrink-0 whitespace-nowrap flex items-center gap-1.5">
-                  <span :class="scoreColorClass(entry.avgScore)" class="font-medium">{{ entry.avgScore.toFixed(1) }}/5</span>
-                  <span class="text-bc-text-secondary font-mono">
+                <span class="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                  <ScoreSegments :score="entry.avgScore" :color="scoreBarBg(entry.avgScore)" size="sm" />
+                  <span :class="scoreColorClass(entry.avgScore)" class="font-mono font-medium">{{ entry.avgScore.toFixed(1) }}/5</span>
+                  <span class="font-mono text-bc-text-secondary">
                     — {{ entry.avgTokensPerSec.toFixed(1) }} tok/s ({{ entry.testCount }} test{{ entry.testCount > 1 ? 's' : '' }})
                   </span>
                   <button @click="viewingTestsModel = entry.model" title="Voir le détail des tests" class="p-1 rounded-md text-bc-text-secondary hover:text-bc-text-primary hover:bg-bc-surface cursor-pointer">
@@ -251,12 +376,9 @@
                   </button>
                 </span>
               </div>
-              <div class="h-1.5 w-full rounded-full bg-bc-surface border border-bc-border overflow-hidden">
-                <div class="h-full rounded-full" :class="scoreBarBg(entry.avgScore)" :style="{ width: (entry.avgScore / 5) * 100 + '%' }" />
-              </div>
             </div>
-          </div>
-        </div>
+          </template>
+        </article>
       </div>
       </div>
     </section>
@@ -275,8 +397,9 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { TrashIcon, ListBulletIcon, MagnifyingGlassIcon, PlusCircleIcon } from '@heroicons/vue/24/outline'
+import { TrashIcon, ListBulletIcon, MagnifyingGlassIcon, PlusCircleIcon, ChevronDownIcon, TrophyIcon, BoltIcon, ScaleIcon } from '@heroicons/vue/24/outline'
 import BenchmarkModelTestsModal from './BenchmarkModelTestsModal.vue'
+import ScoreSegments from './ScoreSegments.vue'
 import BenchmarkPowerWarning from './BenchmarkPowerWarning.vue'
 import { computeSuggestions, weightsText } from '~/composables/useModelSuggestions'
 
@@ -299,27 +422,31 @@ watch(capabilityFilter, () => { subcategoryFilter.value = null })
 const modelSearch = ref('')
 // modèles supprimés d'Ollama : gardés au comparatif pour l'historique, masqués par défaut
 const showUninstalled = ref(false)
-// Fournisseur d'un résultat : les modèles testés dans llama.cpp s'appellent « llama.cpp/<preset> » (benchmark.py
-// --backend llamacpp) ; tout le reste vient d'Ollama. Le nom est affiché sans ce préfixe, le badge le remplace.
+// Fournisseur d'un résultat : les modèles testés hors d'Ollama portent `backend` (benchmark.py) et un nom préfixé —
+// « llama.cpp/<preset> », ou « <id du fournisseur>/<modèle> » pour un serveur compatible OpenAI (Strata…). Le nom
+// est affiché sans ce préfixe, le badge (backend.name : « llama.cpp », « StrataLLM »…) le remplace.
 const LLAMACPP_PREFIX = 'llama.cpp/'
-const isLlamacpp = (name) => name.startsWith(LLAMACPP_PREFIX)
-const providerOf = (name) => (isLlamacpp(name) ? 'llama.cpp' : 'Ollama')
-const displayName = (name) => (isLlamacpp(name) ? name.slice(LLAMACPP_PREFIX.length) : name)
 const comparisonByName = computed(() => Object.fromEntries(comparison.value.map((m) => [m.model, m])))
+// anciens résultats llama.cpp sans `backend` (tests d'avant son enregistrement) : reconnus à leur préfixe
+const backendOf = (name) => comparisonByName.value[name]?.backend ?? (name.startsWith(LLAMACPP_PREFIX) ? { name: 'llama.cpp' } : null)
+const providerOf = (name) => backendOf(name)?.name ?? 'Ollama'
+const displayName = (name) => (backendOf(name) && name.includes('/') ? name.slice(name.indexOf('/') + 1) : name)
 function providerTitle(m) {
-  if (!m || !isLlamacpp(m.model)) return 'Testé dans Ollama'
-  const preset = m.backend?.preset ?? {}
-  const parts = [`Testé dans llama.cpp${m.backend?.version ? ` ${m.backend.version}` : ''}`]
+  const backend = m && backendOf(m.model)
+  if (!backend) return 'Testé dans Ollama'
+  const preset = backend.preset ?? {}
+  const parts = [`Testé dans ${backend.name}${backend.version ? ` ${backend.version}` : ''}${backend.cloud ? ' (service en ligne : vitesses dépendantes du réseau, pas comparables)' : ''}`]
   if (preset['n-cpu-moe']) parts.push(`n-cpu-moe ${preset['n-cpu-moe']}`)
   if (preset['ctx-size']) parts.push(`contexte ${preset['ctx-size']}`)
   if (m.ollama_model) parts.push(`même modèle dans Ollama : ${m.ollama_model}`)
   return parts.join(' · ')
 }
 // Un preset llama.cpp lit le fichier d'un modèle d'Ollama (ollama_model) : il est « installé » tant que ce
-// modèle l'est. Sans modèle jumeau connu (GGUF hors d'Ollama), on ne peut pas savoir : considéré installé.
+// modèle l'est. Sans modèle jumeau connu (GGUF hors d'Ollama, serveur compatible OpenAI), on ne peut pas savoir :
+// considéré installé.
 const isInstalled = (name) => {
   if (!modelList.value) return true
-  if (isLlamacpp(name)) {
+  if (backendOf(name)) {
     const twin = comparisonByName.value[name]?.ollama_model
     return !twin || modelList.value.some((m) => m.name === twin)
   }
@@ -462,6 +589,59 @@ const filteredComparison = computed(() => {
     (showUninstalled.value || isInstalled(m.model)) && (!q || m.model.toLowerCase().includes(q)))
 })
 
+// --- Tri de la vue Global et records
+// « Compromis » = meilleur classement moyen entre note et vitesse (rang en note + rang en vitesse). Un rapport
+// note / tok/s ne marcherait pas : les notes tiennent dans un mouchoir (≈ 4,0 à 4,5) alors que les vitesses vont
+// de 1 à 5 fois — la vitesse écraserait tout. Les rangs mettent les deux critères à égalité, quelle que soit
+// leur échelle. À égalité de rang moyen, la meilleure note passe devant.
+const byScore = (a, b) => b.avg_score - a.avg_score || b.avg_tokens_per_sec - a.avg_tokens_per_sec
+const bySpeed = (a, b) => b.avg_tokens_per_sec - a.avg_tokens_per_sec || b.avg_score - a.avg_score
+function byCompromise(models) {
+  const rank = (cmp) => new Map([...models].sort(cmp).map((m, i) => [m.model, i + 1]))
+  const rs = rank(byScore)
+  const rv = rank(bySpeed)
+  const avg = (m) => (rs.get(m.model) + rv.get(m.model)) / 2
+  return [...models].sort((a, b) => avg(a) - avg(b) || byScore(a, b))
+}
+
+const sortOptions = [
+  { id: 'score', label: 'Note', title: 'Meilleure note moyenne en premier (à égalité : le plus rapide)' },
+  { id: 'speed', label: 'Vitesse', title: 'Plus rapide en premier (tok/s moyen ; à égalité : la meilleure note)' },
+  { id: 'compromise', label: 'Compromis', title: 'Meilleur classement moyen entre note et vitesse' },
+]
+const sortBy = ref('score')
+const sortedComparison = computed(() => {
+  const list = filteredComparison.value
+  if (sortBy.value === 'compromise') return byCompromise(list)
+  return [...list].sort(sortBy.value === 'speed' ? bySpeed : byScore)
+})
+
+// Records : parmi les modèles INSTALLÉS (comme les suggestions) ayant passé au moins la moitié du nombre de tests
+// du modèle le plus testé — sinon un modèle noté sur 3 tests faciles, ou un petit modèle spécialisé
+// (autocomplétion…), raflerait la meilleure note ou la vitesse sans être comparable aux autres.
+const highlightPool = computed(() => {
+  const installed = comparison.value.filter((m) => isInstalled(m.model) && m.total_tests > 0)
+  const maxTests = Math.max(0, ...installed.map((m) => m.total_tests))
+  return installed.filter((m) => m.total_tests >= maxTests / 2)
+})
+// Service en ligne (backend.cloud) : sa vitesse dépend du réseau et de la charge du service, pas de cette machine —
+// il concourt pour la note, pas pour la vitesse ni le compromis.
+const isCloud = (m) => !!m.backend?.cloud
+const highlights = computed(() => {
+  const pool = highlightPool.value
+  const local = pool.filter((m) => !isCloud(m))
+  if (pool.length < 2) return []
+  const scope = (n) => `parmi ${n} modèles installés ayant passé au moins la moitié des tests du plus testé`
+  const localScope = `${scope(local.length)}${local.length < pool.length ? ', services en ligne exclus' : ''}`
+  return [
+    { id: 'score', label: 'Meilleure note', icon: TrophyIcon, accent: 'border-l-bc-orange', model: [...pool].sort(byScore)[0], title: `Meilleure note moyenne, ${scope(pool.length)}` },
+    ...(local.length ? [
+      { id: 'speed', label: 'Le plus rapide', icon: BoltIcon, accent: 'border-l-bc-info', model: [...local].sort(bySpeed)[0], title: `Plus de tok/s en moyenne, ${localScope}` },
+      { id: 'compromise', label: 'Meilleur compromis note / vitesse', icon: ScaleIcon, accent: 'border-l-bc-orange-light', model: byCompromise(local)[0], title: `Meilleur classement moyen entre note et vitesse, ${localScope}` },
+    ] : []),
+  ]
+})
+
 async function removeModelFromComparison(model) {
   if (!confirm(`Retirer « ${model} » du comparatif ?`)) return
   deletingModel.value = model
@@ -550,4 +730,73 @@ const filteredCapabilityBreakdown = computed(() => {
   const groups = subcategoryFilter.value ? breakdown(subcategoryFilter.value) : capabilityBreakdown.value
   return groups.filter((g) => g.id === capabilityFilter.value)
 })
+
+// --- Présentation des cartes (aucune donnée nouvelle : tout est tiré de comparison / breakdown)
+
+// Étiquettes de la carte d'un modèle (vue Globale) : une par catégorie de test passée, avec sa note moyenne —
+// les forces et les trous se voient sans ouvrir le détail. Tests en erreur exclus, comme dans la note globale.
+// Ordre de la banque de tests, catégories inconnues à la fin.
+const categoryChips = computed(() => {
+  const out = {}
+  for (const m of filteredComparison.value) {
+    const byCat = {}
+    for (const t of m.tests) {
+      if (t.error) continue
+      ;(byCat[t.category] ??= []).push(t.score)
+    }
+    const present = Object.keys(byCat)
+    const ordered = [...knownCategories.filter((c) => present.includes(c)), ...present.filter((c) => !knownCategories.includes(c))]
+    out[m.model] = ordered.map((id) => ({
+      id,
+      label: categoryLabels[id] ?? id,
+      count: byCat[id].length,
+      score: byCat[id].reduce((a, b) => a + b, 0) / byCat[id].length,
+    }))
+  }
+  return out
+})
+
+// Ce que mesure chaque capacité : la « phrase » de sa carte
+const capabilityDescriptions = {
+  completion: 'Répond, code et raisonne en texte simple.',
+  tools: 'Choisit le bon outil et remplit ses arguments.',
+  thinking: 'Réfléchit avant de répondre : réponse vérifiée exactement.',
+  vision: 'Lit des images : captures, formulaires, factures.',
+  embedding: 'Transforme un texte en vecteur pour la recherche.',
+  insert: 'Complète du code au milieu d\'un fichier (FIM).',
+  other: '',
+}
+
+// Accent d'identité de chaque capacité (liseré gauche, icône, titre) : orange, orange clair ou teal seulement —
+// vert, ambre et rouge codent la qualité d'une note (scoreColorClass / scoreBarBg), une carte verte passerait
+// pour « bonne ». Les titres prennent la teinte claire (orange-light) : l'orange plein manque de contraste en
+// texte sur fond sombre. Classes écrites en entier pour que Tailwind les trouve.
+const ACCENTS = {
+  orange: { border: 'border-l-bc-orange', icon: 'text-bc-orange', title: 'text-bc-orange-light' },
+  light: { border: 'border-l-bc-orange-light', icon: 'text-bc-orange-light', title: 'text-bc-orange-light' },
+  info: { border: 'border-l-bc-info', icon: 'text-bc-info', title: 'text-bc-info' },
+  neutral: { border: 'border-l-bc-border', icon: 'text-bc-text-secondary', title: 'text-bc-text-primary' },
+}
+const capabilityAccents = {
+  completion: ACCENTS.orange,
+  tools: ACCENTS.info,
+  thinking: ACCENTS.light,
+  vision: ACCENTS.info,
+  embedding: ACCENTS.light,
+  insert: ACCENTS.orange,
+}
+const accentOf = (id) => capabilityAccents[id] ?? ACCENTS.neutral
+
+const groupTestCount = (group) => group.entries.reduce((n, e) => n + e.testCount, 0)
+
+// Groupes dont la suite du classement (rang 4+) est dépliée. Clé = capacité + sous-catégorie : déplier
+// « Completion » ne déplie pas « Completion · RAG ».
+const groupKey = (group) => `${group.id}:${group.subcategory ?? ''}`
+const expandedGroups = ref(new Set())
+function toggleGroup(group) {
+  const key = groupKey(group)
+  // ref() rend le Set réactif : add/delete sur place suffisent à relancer le rendu
+  if (expandedGroups.value.has(key)) expandedGroups.value.delete(key)
+  else expandedGroups.value.add(key)
+}
 </script>

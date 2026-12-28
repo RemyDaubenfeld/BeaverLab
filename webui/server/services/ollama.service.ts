@@ -1,4 +1,5 @@
 import { $fetch } from 'ofetch';
+import { scheduleSyncAll } from './llamacppPresets.service';
 import { getOllamaConfig, type OllamaConfig } from './ollamaConfig.service';
 import { getOllamaUrl } from './settings.service';
 
@@ -6,11 +7,21 @@ import { getOllamaUrl } from './settings.service';
  * Récupère la liste complète des modèles disponibles via Ollama
  * @returns {Promise<Array<{ name: string }>>} Liste des modèles
  */
+// empreinte de la liste (noms + digests) : quand elle change (téléchargement, import, renommage, suppression —
+// depuis la WebUI ou en ligne de commande), les presets llama.cpp sont resynchronisés. La page interroge cette
+// liste toutes les 2 s : le changement est vu vite. null = pas encore lue (premier appel : synchronisation aussi)
+let modelsSignature: string | null = null;
+
 export const getModelsList = async (): Promise<Array<{ name: string }>> => {
   try {
-    const response = await $fetch<{ models: Array<{ name: string }> }>(
+    const response = await $fetch<{ models: Array<{ name: string, digest?: string }> }>(
       getOllamaUrl('/api/tags')
     );
+    const signature = (response.models ?? []).map((m) => `${m.name}@${m.digest}`).sort().join('|');
+    if (signature !== modelsSignature) {
+      modelsSignature = signature;
+      scheduleSyncAll();
+    }
     return response.models || [];
     
   } catch (error) {

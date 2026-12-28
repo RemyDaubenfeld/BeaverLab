@@ -1,3 +1,4 @@
+import { MODEL_NAME_RE } from '#shared/modelName';
 import { clearPausedRun, getPausedRun, isBenchmarkRunning, runBenchmarkStream } from '../../services/benchmark.service';
 import { syncLeaderboardFromRun } from '../../services/results.service';
 import type { BenchmarkRunOptions, BenchmarkRunRequest } from '../../types/benchmark';
@@ -33,7 +34,7 @@ function validatePlan(plan: unknown): Record<string, string[]> | undefined {
   const entries = Object.entries(plan as Record<string, unknown>);
   if (!entries.length) throw invalid();
   for (const [model, ids] of entries) {
-    if (!/^[\w.:/-]+$/.test(model)) throw invalid();
+    if (!MODEL_NAME_RE.test(model)) throw invalid();
     if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === 'string' && /^[\w-]+$/.test(id))) throw invalid();
   }
   return plan as Record<string, string[]>;

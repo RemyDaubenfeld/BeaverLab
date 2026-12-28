@@ -21,6 +21,10 @@ DEFAULT_HOST = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 # reste toujours dans Ollama.
 DEFAULT_LLAMACPP_HOST = os.getenv("LLAMACPP_BASE_URL", "http://localhost:11435")
 
+# Clé API de llama-server (lancé avec --api-key), envoyée en « Authorization: Bearer ». Passée par la WebUI en
+# variable d'environnement, jamais en argument : la ligne de commande d'un programme est lisible par tous (`ps`).
+LLAMACPP_API_KEY = os.getenv("LLAMACPP_API_KEY") or None
+
 # Options de génération appliquées à chaque prompt de test (voir run_prompt()
 # dans benchmark.py).
 DEFAULT_TEMPERATURE = float(os.getenv("BENCHMARK_TEMPERATURE", "0.2"))

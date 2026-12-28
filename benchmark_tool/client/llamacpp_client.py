@@ -2,7 +2,7 @@
 llamacpp_client.py
 
 Client Python pour llama-server (llama.cpp) en MODE ROUTEUR — un seul serveur, plusieurs modèles (« presets »
-de models.ini, voir Llama.cpp/), chargés à la demande. Utilisé par `benchmark_tool/benchmark.py` avec
+du fichier models.ini monté dans le conteneur par --models-preset), chargés à la demande. Utilisé par `benchmark_tool/benchmark.py` avec
 `--backend llamacpp`, pour passer le même benchmark qu'avec Ollama et comparer les deux moteurs.
 
 Même interface qu'OllamaClient (list_models(), capabilities(), version(), chat() → ChatChunk) : le benchmark
@@ -41,6 +41,21 @@ RECORDED_ARGS = ("ctx-size", "n-cpu-moe", "n-gpu-layers", "cache-type-k", "cache
 # Le chargement d'un gros MoE (27 Go, en partie lu depuis le disque) dépasse largement un appel HTTP ordinaire.
 LOAD_TIMEOUT_SEC = 900.0
 
+# Service en ligne gratuit : quota par minute (HTTP 429) ou serveurs saturés (503 ; 529 « overloaded » chez certains,
+# vu le 28/12 chez Sandbase : « The server is overloaded »). On attend ce qu'il demande (Retry-After), sinon 10, 20, 40 s,
+# au plus RATE_LIMIT_MAX_WAIT_SEC par attente ; au-delà de RATE_LIMIT_RETRIES essais, le test est en erreur (relançable).
+RATE_LIMIT_RETRIES = 3
+RATE_LIMIT_MAX_WAIT_SEC = 90.0
+RETRY_STATUSES = (429, 503, 529)
+
+
+def _retry_after(r: httpx.Response, attempt: int) -> float:
+    try:
+        wait = float(r.headers.get("retry-after", ""))
+    except ValueError:
+        wait = 10.0 * 2 ** attempt
+    return min(max(wait, 1.0), RATE_LIMIT_MAX_WAIT_SEC)
+
 
 class LlamaCppError(OllamaError):
     """Erreur renvoyée par llama-server. Sous-classe d'OllamaError : le benchmark les traite pareil."""
@@ -65,9 +80,22 @@ def _parse_arguments(raw: str) -> Any:
 class LlamaCppClient:
     """Client HTTP synchrone vers llama-server en mode routeur. S'utilise avec `with`, comme OllamaClient."""
 
-    def __init__(self, base_url: str = DEFAULT_BASE_URL, timeout: float = 120.0):
+    # nom du moteur et préfixe des résultats (« llama.cpp/<preset> ») ; OpenAICompatClient les remplace
+    engine_name = "llama.cpp"
+    prefix = "llama.cpp/"
+    can_unload = True
+    # chemin de l'API OpenAI sous base_url (un service en ligne a déjà la version dans son adresse : "")
+    api_path = "/v1"
+    # interrupteur de réflexion du chat template (extension de llama-server, refusée par un service en ligne)
+    send_think_switch = True
+    # attendre et réessayer sur HTTP 429 (quota d'un service en ligne gratuit)
+    retry_rate_limit = False
+
+    def __init__(self, base_url: str = DEFAULT_BASE_URL, timeout: float = 120.0, api_key: str | None = None):
         self.base_url = base_url.rstrip("/")
-        self._client = httpx.Client(base_url=self.base_url, timeout=timeout)
+        # clé API (llama-server lancé avec --api-key) : envoyée sur toutes les requêtes, au format OpenAI
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self._client = httpx.Client(base_url=self.base_url, timeout=timeout, headers=headers)
         # durée du dernier chargement de modèle mesuré par _ensure_loaded(), rendue par le chunk final de la
         # requête suivante (load_duration_ns), comme Ollama le fait pour la requête qui a payé le chargement
         self._pending_load_ns: int | None = None
@@ -93,7 +121,7 @@ class LlamaCppClient:
             return None
 
     def _models(self) -> list[dict[str, Any]]:
-        r = self._client.get("/v1/models")
+        r = self._client.get(f"{self.api_path}/models")
         r.raise_for_status()
         return r.json().get("data", [])
 
@@ -126,6 +154,17 @@ class LlamaCppClient:
         if r.status_code >= 400:
             raise LlamaCppError(f"chargement de « {model} » impossible : {r.text[:300]}")
         self._pending_load_ns = int((time.time() - start) * 1e9)
+
+    def unload_all(self) -> list[str]:
+        """Décharge les modèles que llama-server garde en mémoire (avant un modèle d'Ollama, dans un run qui
+        mélange les deux moteurs : la carte graphique n'a pas la place pour deux). Renvoie leurs noms."""
+        unloaded = []
+        for m in self._models():
+            if m.get("status", {}).get("value") in ("loaded", "loading"):
+                r = self._client.post("/models/unload", json={"model": m["id"]})
+                if r.status_code < 400:
+                    unloaded.append(m["id"])
+        return unloaded
 
     def props(self, model: str) -> dict[str, Any]:
         """Propriétés du modèle (le charge si besoin) : modèle de prompt, capacités, contexte, fichier…"""
@@ -194,45 +233,55 @@ class LlamaCppClient:
                 payload[theirs] = options[ours]
         if tools:
             payload["tools"] = tools
-        if think is not None:
+        if think is not None and self.send_think_switch:
             payload["chat_template_kwargs"] = {"enable_thinking": think}
 
         start = time.time()
+        first_at: float | None = None  # premier morceau de texte : durée de génération quand `timings` manque
         finish_reason = None
         timings: dict[str, Any] = {}
         usage: dict[str, Any] = {}
         calls: dict[int, dict[str, str]] = {}  # appels d'outils en cours de recollage, par index
 
-        with self._client.stream("POST", "/v1/chat/completions", json=payload) as r:
-            if r.status_code >= 400:
-                r.read()
-                raise LlamaCppError(f"HTTP {r.status_code} : {r.text[:300]}")
-            for line in r.iter_lines():
-                if not line.startswith("data:"):
+        for attempt in range(RATE_LIMIT_RETRIES + 1):
+            with self._client.stream("POST", f"{self.api_path}/chat/completions", json=payload) as r:
+                if r.status_code in RETRY_STATUSES and self.retry_rate_limit and attempt < RATE_LIMIT_RETRIES:
+                    r.read()
+                    time.sleep(_retry_after(r, attempt))
                     continue
-                data_str = line[5:].strip()
-                if data_str == "[DONE]":
-                    break
-                data = json.loads(data_str)
-                if data.get("error"):
-                    error = data["error"]
-                    raise LlamaCppError(error.get("message", str(error)) if isinstance(error, dict) else str(error))
-                timings = data.get("timings") or timings
-                usage = data.get("usage") or usage
-                for choice in data.get("choices") or []:
-                    finish_reason = choice.get("finish_reason") or finish_reason
-                    delta = choice.get("delta") or {}
-                    for call in delta.get("tool_calls") or []:
-                        acc = calls.setdefault(call.get("index", 0), {"name": "", "arguments": ""})
-                        fn = call.get("function") or {}
-                        acc["name"] += fn.get("name") or ""
-                        acc["arguments"] += fn.get("arguments") or ""
-                    content = delta.get("content") or ""
-                    thinking = delta.get("reasoning_content") or ""
-                    # Le premier morceau (rôle seul, sans texte) n'est pas rendu : le benchmark mesure le TTFT
-                    # au premier morceau reçu, il doit correspondre au premier token comme avec Ollama.
-                    if content or thinking:
-                        yield ChatChunk(content=content, thinking=thinking)
+                if r.status_code >= 400:
+                    r.read()
+                    raise LlamaCppError(f"HTTP {r.status_code} : {r.text[:300]}")
+                for line in r.iter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    data = json.loads(data_str)
+                    if data.get("error"):
+                        error = data["error"]
+                        raise LlamaCppError(error.get("message", str(error)) if isinstance(error, dict) else str(error))
+                    timings = data.get("timings") or timings
+                    usage = data.get("usage") or usage
+                    for choice in data.get("choices") or []:
+                        finish_reason = choice.get("finish_reason") or finish_reason
+                        delta = choice.get("delta") or {}
+                        for call in delta.get("tool_calls") or []:
+                            acc = calls.setdefault(call.get("index", 0), {"name": "", "arguments": ""})
+                            fn = call.get("function") or {}
+                            acc["name"] += fn.get("name") or ""
+                            acc["arguments"] += fn.get("arguments") or ""
+                        content = delta.get("content") or ""
+                        # reasoning_content : llama-server, DeepSeek ; reasoning : OpenRouter
+                        thinking = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                        # Le premier morceau (rôle seul, sans texte) n'est pas rendu : le benchmark mesure le TTFT
+                        # au premier morceau reçu, il doit correspondre au premier token comme avec Ollama.
+                        if content or thinking:
+                            if first_at is None:
+                                first_at = time.time()
+                            yield ChatChunk(content=content, thinking=thinking)
+            break
 
         load_ns, self._pending_load_ns = self._pending_load_ns, None
         ms = lambda key: int(timings[key] * 1e6) if timings.get(key) is not None else None  # noqa: E731
@@ -240,8 +289,11 @@ class LlamaCppClient:
             content="",
             done=True,
             total_duration_ns=int((time.time() - start) * 1e9) + (load_ns or 0),
-            eval_count=timings.get("predicted_n"),
-            eval_duration_ns=ms("predicted_ms"),
+            # sans `timings` (serveur OpenAI qui ne les donne pas) : tokens de `usage`
+            eval_count=timings.get("predicted_n") or usage.get("completion_tokens"),
+            # sans `timings` : depuis le premier morceau (comme la WebUI) — sinon les tok/s seraient calculés sur tout le
+            # temps écoulé, attente du service et lecture du prompt comprises
+            eval_duration_ns=ms("predicted_ms") or (int((time.time() - first_at) * 1e9) if first_at and usage.get("completion_tokens") else None),
             load_duration_ns=load_ns,
             prompt_eval_count=usage.get("prompt_tokens") or timings.get("prompt_n"),
             prompt_eval_duration_ns=ms("prompt_ms"),

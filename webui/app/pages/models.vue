@@ -18,6 +18,16 @@
             <CloudArrowDownIcon class="w-4 h-4 cursor-pointer mr-2" />
             HuggingFace
           </button>
+          <!-- seulement s'il y a un fournisseur Strata : il ne fait tourner que ses propres modèles -->
+          <button
+            v-if="hasStrata"
+            @click="showStrata = true"
+            title="Catalogue des modèles que Strata sait faire tourner, et changement de modèle"
+            class="flex items-center ml-5 justify-center px-3 py-1.5 text-sm font-semibold rounded-bc cursor-pointer border-2 border-bc-border-strong shadow-bc-hard-sm transition-transform duration-75 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none bg-bc-orange text-bc-ink"
+          >
+            <Squares2X2Icon class="w-4 h-4 cursor-pointer mr-2" />
+            Modèles Strata
+          </button>
 
           <PullProgressList class="flex-1 ml-5 min-w-0" />
         </div>
@@ -34,6 +44,8 @@
           @pull-success="onPullSuccess"
         />
 
+        <StrataModelsModal v-if="showStrata" @close="showStrata = false" />
+
         <p v-if="deleteError" class="mt-3 text-sm text-bc-danger">{{ deleteError }}</p>
     </div>
 </template>
@@ -42,11 +54,15 @@
 import LibrarySearchModal from '~/components/models/LibrarySearchModal.vue'
 import HuggingFaceModal from '~/components/models/HuggingFaceModal.vue'
 
-import { CloudArrowDownIcon, MagnifyingGlassCircleIcon } from '@heroicons/vue/24/solid'
+import { CloudArrowDownIcon, MagnifyingGlassCircleIcon, Squares2X2Icon } from '@heroicons/vue/24/solid'
 
 
 const showLibrary = ref(false)
 const showHuggingFace = ref(false)
+const showStrata = ref(false)
+// bouton « Modèles Strata » : seulement si un fournisseur ajouté est un Strata (GET /api/strata)
+const hasStrata = ref(false)
+onMounted(() => $fetch('/api/strata').then((list) => { hasStrata.value = list.length > 0 }).catch(() => {}))
 const deleteError = ref('')
 const { refresh } = useModels()
 

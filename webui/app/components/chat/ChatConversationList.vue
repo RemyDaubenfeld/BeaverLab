@@ -35,7 +35,7 @@
             :title="c.title"
           >
             <span class="block truncate text-sm" :class="c.id === currentId ? 'text-bc-text-primary' : 'text-bc-text-secondary'">{{ c.title }}</span>
-            <span class="block truncate font-mono text-[10px] text-bc-text-secondary">{{ formatDate(c.updated_at) }} · {{ c.model ?? '—' }}</span>
+            <span class="block truncate font-mono text-[10px] text-bc-text-secondary">{{ formatDate(c.updated_at) }} · {{ c.model ?? '—' }}<template v-if="c.provider && c.provider !== 'ollama'"> ({{ providerName(c.provider) }})</template></span>
           </button>
           <button
             v-if="editingId !== c.id"
@@ -73,6 +73,7 @@ defineProps({
   disabled: { type: Boolean, default: false },
 })
 const emit = defineEmits(['new', 'open', 'delete', 'rename'])
+const { providerName } = useChat()
 
 const editingId = ref(null) // conversation en cours de renommage (crayon ou double-clic)
 

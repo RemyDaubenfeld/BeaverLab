@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 /.claude
 /docs
+/plus-tard
 /harnais
 /mcp/
 
@@ -10,4 +11,5 @@ __pycache__/
 /benchmark_tool/results/
 /benchmark_tool/leaderboard*.json
 
-/Llama.cpp
+# Liens vers les docker-compose de la stack (IA_local : Ollama, llama.cpp, Strata… et .env avec les clés) : hors du dépôt
+/IA_local

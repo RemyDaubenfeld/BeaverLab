@@ -106,11 +106,14 @@ export interface BenchmarkRunModelResult {
   tests: BenchmarkTestResult[]
 }
 
-// Moteur d'un test llama.cpp : version et réglages du preset (ctx-size, n-cpu-moe…), voir prepare_llamacpp()
+// Moteur d'un test hors d'Ollama : llama.cpp (version, réglages du preset : ctx-size, n-cpu-moe…) ou serveur
+// compatible OpenAI (name = nom du fournisseur, preset = { ctx-size }), voir prepare_llamacpp()
 export interface BenchmarkBackend {
   name: string
+  type?: 'llamacpp' | 'openai' // absent sur les résultats d'avant le 20/12 (tous llama.cpp)
   version: string | null
   preset: Record<string, string>
+  cloud?: boolean // service en ligne (28/12) : vitesses dépendantes du réseau, exclues des records de vitesse
 }
 
 export interface BenchmarkRunFile {

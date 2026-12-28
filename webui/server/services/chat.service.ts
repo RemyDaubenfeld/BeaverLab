@@ -1,7 +1,9 @@
+import { MODEL_NAME_RE } from '#shared/modelName';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getOllamaUrl } from './settings.service';
+import { chatOptionsError } from '#shared/chatOptions';
 
 // --- Chat manuel (page WebUI) ------------------------------------------------------------------
 //
@@ -39,6 +41,8 @@ export interface ChatMessage {
   content: string
   thinking?: string
   model?: string // modèle qui a produit la réponse (on peut changer de modèle en cours de conversation)
+  provider?: string // fournisseur de ce modèle (absent = Ollama)
+  provider_name?: string // son nom au moment de la réponse, pour l'affichage
   stats?: Record<string, number | string | null>
   error?: string
 }
@@ -47,6 +51,7 @@ export interface Conversation {
   id: string
   title: string
   model: string | null
+  provider: string // 'ollama' ou id d'un fournisseur ajouté ; conversations d'avant le 18/12 : 'ollama'
   system: string
   options: ChatOptions
   think: boolean
@@ -57,6 +62,7 @@ export interface Conversation {
 
 export interface ChatRequest {
   model: string
+  provider: string // 'ollama' ou id d'un fournisseur ajouté (le modèle est alors le nom d'un de ses presets)
   messages: Array<{ role: 'user' | 'assistant'; content: string }>
   system: string
   options: ChatOptions
@@ -67,29 +73,13 @@ export interface ChatRequest {
 const fail = (message: string) => {
   throw createError({ statusCode: 400, statusMessage: message });
 };
-const isNum = (v: unknown, min: number, max: number) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 
-// Bornes : celles des réglages du benchmark pour les trois premiers, plages utiles d'Ollama pour les autres
+// Bornes et règles : catalogue partagé avec le panneau des réglages du chat (shared/chatOptions.ts) — la page
+// bloque l'envoi avec le même message que celui renvoyé ici
 export function validateChatOptions(o: unknown): ChatOptions {
   const v = (o ?? {}) as Record<string, unknown>;
-  const int = (x: unknown, min: number, max: number) => isNum(x, min, max) && Number.isInteger(x);
-  const check = (key: string, ok: (x: unknown) => boolean, message: string) => {
-    if (v[key] != null && !ok(v[key])) fail(`${message}, ou valeur du modèle`);
-  };
-  check('temperature', (x) => isNum(x, 0, 2), 'Température invalide (0 à 2)');
-  check('num_ctx', (x) => int(x, 512, 262144), 'Contexte invalide (512 à 262144)');
-  check('num_predict', (x) => int(x, 16, 32768), 'Tokens max invalides (16 à 32768)');
-  check('top_p', (x) => isNum(x, 0, 1), 'top_p invalide (0 à 1)');
-  check('top_k', (x) => int(x, 1, 1000), 'top_k invalide (1 à 1000)');
-  check('min_p', (x) => isNum(x, 0, 1), 'min_p invalide (0 à 1)');
-  check('repeat_penalty', (x) => isNum(x, 0, 5), 'repeat_penalty invalide (0 à 5)');
-  check('seed', (x) => int(x, 0, 2147483647), 'Seed invalide (entier de 0 à 2147483647)');
-  check('stop', (x) => Array.isArray(x) && x.length > 0 && x.length <= 8 && x.every((s) => typeof s === 'string' && s.length > 0 && s.length <= 100),
-    'Séquences d\'arrêt invalides (1 à 8, de 100 caractères max)');
-  // « 30m », « 1h », « 90s », « -1 » (toujours), « 0 » (décharger tout de suite)
-  check('keep_alive', (x) => typeof x === 'string' && /^(-1|0|\d{1,5}[smh])$/.test(x), 'keep_alive invalide (ex. 30m, 1h, -1)');
-  check('format', (x) => x === 'json' || (typeof x === 'object' && !Array.isArray(x) && JSON.stringify(x).length <= 20000),
-    'Format invalide (json, ou un schéma JSON)');
+  const error = chatOptionsError(v);
+  if (error) fail(error);
   return {
     temperature: (v.temperature ?? null) as number | null,
     num_ctx: (v.num_ctx ?? null) as number | null,
@@ -105,7 +95,15 @@ export function validateChatOptions(o: unknown): ChatOptions {
   };
 }
 
-const MODEL_RE = /^[\w.:/-]+$/;
+const MODEL_RE = MODEL_NAME_RE;
+const PROVIDER_RE = /^[\w-]{1,64}$/;
+
+/** Id de fournisseur d'une requête ou d'une conversation : absent = Ollama. L'existence se vérifie à l'usage. */
+function validateProviderId(v: unknown): string {
+  if (v == null || v === '') return 'ollama';
+  if (typeof v !== 'string' || !PROVIDER_RE.test(v)) fail('Fournisseur invalide');
+  return v as string;
+}
 
 export function validateChatRequest(body: unknown): ChatRequest {
   const b = (body ?? {}) as Record<string, unknown>;
@@ -126,6 +124,7 @@ export function validateChatRequest(body: unknown): ChatRequest {
   if (b.think != null && typeof b.think !== 'boolean') fail('Paramètre de réflexion invalide');
   return {
     model: b.model as string,
+    provider: validateProviderId(b.provider),
     messages,
     system: ((b.system as string | undefined) ?? '').trim(),
     options: validateChatOptions(b.options),
@@ -148,7 +147,8 @@ export function buildOllamaPayload(req: ChatRequest): Record<string, unknown> {
   return payload;
 }
 
-/** Requête de chat en streaming vers Ollama ; `signal` coupe la génération (bouton Arrêter). */
+/** Requête de chat en streaming vers Ollama ; `signal` coupe la génération (bouton Arrêter).
+ *  Les fournisseurs ajoutés passent par leur adaptateur (chatProviders.service.ts). */
 export function chatStream(payload: Record<string, unknown>, signal: AbortSignal): Promise<Response> {
   return fetch(getOllamaUrl('/api/chat'), {
     method: 'POST',
@@ -172,6 +172,7 @@ export interface ConversationSummary {
   id: string
   title: string
   model: string | null
+  provider: string
   message_count: number
   updated_at: string
 }
@@ -187,7 +188,7 @@ export async function listConversations(): Promise<ConversationSummary[]> {
   for (const file of files) {
     try {
       const c: Conversation = JSON.parse(await readFile(join(CONVERSATIONS_DIR, file), 'utf-8'));
-      summaries.push({ id: c.id, title: c.title, model: c.model, message_count: c.messages.length, updated_at: c.updated_at });
+      summaries.push({ id: c.id, title: c.title, model: c.model, provider: c.provider ?? 'ollama', message_count: c.messages.length, updated_at: c.updated_at });
     } catch {
       // fichier illisible (écriture interrompue…) : ignoré plutôt que de casser toute la liste
     }
@@ -219,6 +220,7 @@ export function validateConversation(id: string, body: unknown): Conversation {
     id,
     title: (b.title as string).slice(0, 200),
     model: (b.model ?? null) as string | null,
+    provider: validateProviderId(b.provider),
     system: b.system as string,
     options: validateChatOptions(b.options),
     think: b.think !== false,

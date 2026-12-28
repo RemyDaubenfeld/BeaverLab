@@ -8,6 +8,7 @@ Usage :
 """
 
 import argparse
+from contextlib import ExitStack, nullcontext
 import json
 import math
 import os
@@ -20,7 +21,8 @@ from datetime import datetime, timezone
 # Clients des deux moteurs dans client/ (servent uniquement au benchmark, comme lib/)
 from client.ollama_client import OllamaClient, encode_image_bytes
 from client.llamacpp_client import LlamaCppClient
-from lib.config import (DEFAULT_JUDGE, DEFAULT_HOST, DEFAULT_LLAMACPP_HOST, DEFAULT_TEMPERATURE, DEFAULT_NUM_CTX, DEFAULT_NUM_PREDICT,
+from client.openai_client import OpenAICompatClient
+from lib.config import (DEFAULT_JUDGE, DEFAULT_HOST, DEFAULT_LLAMACPP_HOST, LLAMACPP_API_KEY, DEFAULT_TEMPERATURE, DEFAULT_NUM_CTX, DEFAULT_NUM_PREDICT,
                         DEFAULT_SEED, THINKING_TIME_LIMIT_SEC)
 from lib.tests_bank import TESTS
 
@@ -138,9 +140,20 @@ OLLAMA_VERSION: str | None = None
 # fusionnés avec ceux du même modèle passé par Ollama.
 LLAMACPP_PREFIX = "llama.cpp/"
 
+# Fournisseurs « compatibles OpenAI » de la WebUI (Strata, LM Studio…, 20/12) : leurs modèles s'appellent
+# « <id du fournisseur>/<modèle> » ; adresse, nom et clé API sont relus dans les réglages de la WebUI
+# (webui/.data/settings.json, comme les options par défaut) — jamais en argument (lisible par tous avec `ps`).
+# Le juge reste dans Ollama, comme avec llama.cpp.
+
 # Conditions de mesure du moteur llama.cpp pour le modèle en cours ({"name", "version", "preset": réglages du
 # preset qui changent la vitesse : ctx-size, n-cpu-moe…}) ; None avec Ollama. Enregistré avec chaque test.
 BACKEND: dict | None = None
+
+def run_backend(results: list[dict]) -> str:
+    """Moteur(s) des modèles testés d'un run : « ollama », « llama.cpp », ou « ollama+llama.cpp » (liste mixte
+    de la WebUI : un run peut mélanger les deux)."""
+    engines = {(r.get("backend") or {}).get("name", "llama.cpp") if r.get("backend") else "ollama" for r in results}
+    return "+".join(sorted(engines, key=lambda e: e != "ollama")) or "ollama"
 
 def with_conditions(entry: dict) -> dict:
     """Ajoute à une entrée de résultat les conditions de mesure : profil d'alimentation au moment du test et
@@ -782,7 +795,9 @@ def prepare_llamacpp(client: LlamaCppClient, judge_client: OllamaClient | None, 
         else:
             print(f"  ℹ  {message}")
 
-    if judge_client:
+    cloud = getattr(client, "cloud", False)
+    # service en ligne : il ne prend rien sur la carte graphique, inutile de décharger Ollama
+    if judge_client and not cloud:
         try:
             for loaded in judge_client.loaded_models():
                 if loaded.get("size_vram"):
@@ -793,8 +808,15 @@ def prepare_llamacpp(client: LlamaCppClient, judge_client: OllamaClient | None, 
 
     if not stream_json:
         print(f"  Chargement du preset {preset}…", flush=True)
-    n_ctx = client.context_length(preset)  # charge le preset (durée relevée, rendue au premier test)
-    backend = {"name": "llama.cpp", "version": client.version(), "preset": client.preset_args(preset)}
+    # charge le modèle avant le premier test (durée relevée, rendue au premier test, hors TTFT) : llama.cpp le charge
+    # dans le routeur ; Strata déchargé est rechargé par /load ; les autres serveurs OpenAI n'ont rien à charger
+    client._ensure_loaded(preset)
+    n_ctx = client.context_length(preset)
+    # name : « llama.cpp », ou le nom du fournisseur compatible OpenAI (ex. « StrataLLM ») ; type : son type WebUI
+    backend = {"name": client.engine_name, "type": "openai" if isinstance(client, OpenAICompatClient) else "llamacpp",
+               "version": client.version(), "preset": client.preset_args(preset)}
+    if cloud:
+        backend["cloud"] = True  # vitesses dépendantes du réseau et du service : le Comparatif ne les classe pas
 
     # Le contexte est fixé par le preset, pas par la requête (Ollama, lui, recharge le modèle avec le num_ctx
     # demandé). Les tests « thinking » demandent THINKING_MIN_CTX tokens : en dessous, une longue réflexion
@@ -803,8 +825,9 @@ def prepare_llamacpp(client: LlamaCppClient, judge_client: OllamaClient | None, 
     if any(test_category(t) == "thinking" for t in tests):
         wanted = max(wanted, THINKING_MIN_CTX)
     if n_ctx and n_ctx < wanted:
-        notice(f"contexte du preset : {n_ctx} tokens, {wanted} demandés — augmenter ctx-size dans models.ini "
-               "pour des conditions identiques à Ollama")
+        where = "dans models.ini" if client.can_unload else f"au lancement de {client.engine_name}"
+        notice(f"contexte du {'preset' if client.can_unload else 'serveur'} : {n_ctx} tokens, {wanted} demandés — "
+               f"augmenter le contexte {where} pour des conditions identiques à Ollama")
 
     twin = None
     blob = os.path.basename(client.model_file(preset) or "")
@@ -834,12 +857,15 @@ def benchmark_model(
     Avec un LlamaCppClient, `model` est un preset de llama-server (avec ou sans le préfixe « llama.cpp/ ») :
     `target` est le nom donné au moteur, `model` celui des résultats (toujours préfixé)."""
     global BACKEND
+    # LlamaCppClient ou sa sous-classe OpenAICompatClient : préfixe « llama.cpp/ » ou « <id du fournisseur>/ »
     llamacpp = isinstance(client, LlamaCppClient)
-    target = model.removeprefix(LLAMACPP_PREFIX) if llamacpp else model
-    model = LLAMACPP_PREFIX + target if llamacpp else model
+    target = model.removeprefix(client.prefix) if llamacpp else model
+    model = client.prefix + target if llamacpp else model
 
     if not model_exists(client, target):
-        message = (f"Preset '{target}' introuvable dans llama-server (voir Llama.cpp/models.ini)" if llamacpp
+        message = (f"Modèle '{target}' introuvable sur {client.engine_name}" if isinstance(client, OpenAICompatClient)
+                   else f"Preset '{target}' introuvable dans llama-server (voir son models.ini, Paramétrage → onglet du fournisseur llama.cpp — "
+                         f"relu seulement au démarrage de llama-server)" if llamacpp
                    else f"Modèle '{model}' introuvable")
         if stream_json:
             emit_json({"event": "error", "model": model, "message": message})
@@ -852,6 +878,7 @@ def benchmark_model(
     detected_types = detect_model_type(target)
 
     extra = None
+    BACKEND = None  # run qui mélange les moteurs : rien ne doit rester du preset llama.cpp précédent
     if llamacpp:
         extra = prepare_llamacpp(client, judge_client, target, tests, model, stream_json)
         BACKEND = extra["backend"]
@@ -1080,7 +1107,7 @@ def save_results(all_results: list[dict], output_path: str = "benchmark_results.
             "generated_at": datetime.now().isoformat(),
             "ollama_host": OllamaClient().base_url,
             # moteur des modèles testés (le juge est toujours dans Ollama) ; détail par modèle et par test
-            "backend": "llama.cpp" if any(r.get("backend") for r in all_results) else "ollama",
+            "backend": run_backend(all_results),
             "options": RUN_OPTIONS,
             "power": power_state(),  # au moment de l'enregistrement ; le détail est dans chaque test
             "ollama_version": OLLAMA_VERSION,
@@ -1161,6 +1188,28 @@ def webui_benchmark_settings() -> tuple[dict, str | None]:
     except (OSError, ValueError):
         return {}, None
     return settings.get("benchmark_options") or {}, settings.get("default_judge")
+
+def openai_api_base(url: str, cloud: bool) -> str:
+    """Adresse de base du client : serveur local = son origine (le client ajoute /v1) ; service en ligne = l'adresse de
+    son API, version comprise, ou <origine>/v1 si elle n'a pas de chemin. Même règle que openaiApiBase()
+    (settings.service.ts) — garder les deux identiques."""
+    url = url.rstrip("/")
+    if not cloud:
+        return url
+    from urllib.parse import urlsplit
+    return url if urlsplit(url).path.rstrip("/") else f"{url}/v1"
+
+def webui_openai_providers() -> dict[str, dict]:
+    """Fournisseurs compatibles OpenAI de la WebUI, par id : {"url", "name", "api_key", "cloud", "models"} ; {} sans
+    fichier."""
+    try:
+        with open(WEBUI_SETTINGS_PATH, encoding="utf-8") as f:
+            providers = json.load(f).get("providers") or []
+    except (OSError, ValueError):
+        return {}
+    return {p["id"]: {"url": openai_api_base(p["url"], bool(p.get("cloud"))), "name": p.get("name") or p["id"],
+                      "api_key": p.get("api_key") or None, "cloud": bool(p.get("cloud")), "models": p.get("models") or []}
+            for p in providers if p.get("type") == "openai" and p.get("id") and p.get("url")}
 
 def default_output_path() -> str:
     """results/run_<date UTC>.json, même nom que les runs de la WebUI (runBenchmarkStream())."""
@@ -1255,10 +1304,26 @@ Exemples :
         plan = {model: get_tests_by_ids(ids) for model, ids in raw_plan.items()}
         args.models = list(plan)
 
-    # `ollama` : toujours là, pour le juge (et, par défaut, les modèles testés) ; `client` : moteur des modèles
-    # testés
+    # `ollama` : toujours là, pour le juge (et, par défaut, les modèles testés) ; `llamacpp` : llama-server, ouvert
+    # si --backend llamacpp ou si un modèle porte le préfixe « llama.cpp/ » (liste mixte de la WebUI : chaque
+    # modèle a son moteur) ; `client` : moteur par défaut (--list-models, en-tête)
+    use_llamacpp = args.backend == "llamacpp" or any(m.startswith(LLAMACPP_PREFIX) for m in (args.models or []))
+    # serveurs compatibles OpenAI : ouverts seulement si un modèle porte le préfixe de l'un d'eux
+    openai_providers = webui_openai_providers()
+    def openai_id(model: str) -> str | None:
+        prefix = model.split("/", 1)[0] if "/" in model else None
+        return prefix if prefix in openai_providers else None
     with OllamaClient(base_url=args.host) as ollama, \
-            (LlamaCppClient(base_url=args.llamacpp_host) if args.backend == "llamacpp" else ollama) as client:
+            (LlamaCppClient(base_url=args.llamacpp_host, api_key=LLAMACPP_API_KEY) if use_llamacpp else nullcontext()) as llamacpp, \
+            ExitStack() as stack:
+        # tous, pas seulement ceux des modèles testés : un serveur qui garde son modèle sur la carte graphique (Strata)
+        # doit la rendre avant un modèle d'Ollama ou de llama.cpp (sinon « CUDA out of memory » au chargement)
+        openai_clients = {
+            pid: stack.enter_context(OpenAICompatClient(base_url=cfg["url"], name=cfg["name"], prefix=f"{pid}/", api_key=cfg["api_key"],
+                                                        cloud=cfg["cloud"], models=cfg["models"]))
+            for pid, cfg in openai_providers.items()
+        }
+        client = llamacpp if args.backend == "llamacpp" else ollama
         OLLAMA_VERSION = ollama.version()
         RAM = memory_state()
 
@@ -1296,8 +1361,39 @@ Exemples :
 
         all_results = []
         for model in args.models:
+            openai_client = openai_clients.get(openai_id(model))
+            on_llamacpp = openai_client is None and (args.backend == "llamacpp" or model.startswith(LLAMACPP_PREFIX))
+            if not on_llamacpp and llamacpp is not None:
+                # modèle d'Ollama après un preset llama.cpp : libérer la carte graphique (l'inverse est fait par
+                # prepare_llamacpp())
+                try:
+                    for name in llamacpp.unload_all():
+                        message = f"llama.cpp : {name} déchargé de la carte graphique"
+                        if args.stream_json:
+                            emit_json({"event": "notice", "model": model, "message": message})
+                        elif not args.quiet:
+                            print(f"  ℹ  {message}")
+                except Exception:
+                    pass  # llama-server injoignable : rien à libérer
+            # les autres serveurs compatibles OpenAI rendent la carte graphique (Strata : /unload ; les autres ne
+            # savent pas, on le signale). Serveur injoignable : il n'occupe rien.
+            for oc in openai_clients.values():
+                if oc is openai_client:
+                    continue
+                try:
+                    unloaded = oc.unload_all()
+                    kept = [] if unloaded else oc.loaded_models()
+                except Exception:
+                    continue
+                messages = ([f"{oc.engine_name} : {name} déchargé de la carte graphique" for name in unloaded]
+                            + [f"{oc.engine_name} : {name} reste sur la carte graphique (pas de déchargement possible)" for name in kept])
+                for message in messages:
+                    if args.stream_json:
+                        emit_json({"event": "notice", "model": model, "message": message})
+                    elif not args.quiet:
+                        print(f"  ℹ  {message}")
             result = benchmark_model(
-                client,
+                openai_client or (llamacpp if on_llamacpp else ollama),
                 model,
                 judge_model=args.judge,
                 judge_client=ollama,

@@ -2,10 +2,15 @@
   <Modal size="lg" @close="emit('close')">
     <template #header>Requête brute</template>
 
-    <p class="mb-3 text-xs leading-relaxed text-bc-text-secondary">
+    <p v-if="isOllama" class="mb-3 text-xs leading-relaxed text-bc-text-secondary">
       Ce que BeaverCode a envoyé à Ollama (<span class="font-mono">POST /api/chat</span>) pour cette réponse, et le
       dernier morceau renvoyé par Ollama. Le template montre comment le modèle met en forme les messages ; Ollama ne
       renvoie pas le texte final une fois le template appliqué.
+    </p>
+    <p v-else class="mb-3 text-xs leading-relaxed text-bc-text-secondary">
+      Ce que BeaverCode a envoyé à {{ exchange.provider }} (<span class="font-mono">{{ exchange.endpoint }}</span>, format
+      OpenAI) pour cette réponse, et le dernier morceau de la réponse, traduit au format d'Ollama : durées converties
+      en nanosecondes, <span class="font-mono">timings</span> tel que renvoyé par llama-server.
     </p>
 
     <div class="space-y-4">
@@ -39,6 +44,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['close'])
 
+const isOllama = computed(() => !props.exchange.provider || props.exchange.provider === 'Ollama')
 const ns = (v) => (v == null ? null : `${(v / 1e9).toFixed(2)} s`)
 
 const blocks = computed(() => {
@@ -48,7 +54,7 @@ const blocks = computed(() => {
     list.push({
       title: 'Dernier morceau de la réponse',
       // durées d'Ollama en nanosecondes : traduites en secondes pour la lecture
-      note: `Durées : total ${ns(d.total_duration)}, chargement ${ns(d.load_duration)}, lecture du prompt ${ns(d.prompt_eval_duration)}, génération ${ns(d.eval_duration)}.`,
+      note: `Durées : total ${ns(d.total_duration)}, chargement ${ns(d.load_duration) ?? (isOllama.value ? null : 'non mesuré (modèle déjà chargé)')}, lecture du prompt ${ns(d.prompt_eval_duration)}, génération ${ns(d.eval_duration)}.`,
       text: JSON.stringify(d, null, 2),
     })
   } else {

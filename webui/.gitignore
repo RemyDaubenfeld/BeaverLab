@@ -11,6 +11,8 @@ node_modules
 
 # Logs
 logs
+# sauf les composants de la page Logs (du code, pas des logs)
+!app/components/logs/
 *.log
 
 # Misc

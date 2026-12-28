@@ -1,14 +1,19 @@
-import { openOllamaLogStream } from '../services/logs.service';
+import { openLogStream, type LogEmitter } from '../services/logs.service';
 
+// Flux SSE des logs d'une source : GET /api/logs?source=ollama|system|provider-<id> (défaut : ollama).
+// Événements : `source` (docker / journalctl / file), puis une ligne par message (texte, ou { line, level }),
+// `error` si la source est introuvable (la page ne se reconnecte pas).
 export default defineEventHandler(async (event) => {
+  const { source = 'ollama' } = getQuery(event);
+
   setResponseHeader(event, 'Content-Type', 'text/event-stream');
   setResponseHeader(event, 'Cache-Control', 'no-cache');
   setResponseHeader(event, 'Connection', 'keep-alive');
   event.node.res.flushHeaders?.();
 
-  let emitter;
+  let emitter: LogEmitter;
   try {
-    emitter = await openOllamaLogStream();
+    emitter = await openLogStream(String(source));
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erreur inconnue';
     event.node.res.write(`event: error\ndata: ${JSON.stringify(message)}\n\n`);
@@ -26,7 +31,8 @@ export default defineEventHandler(async (event) => {
     event.node.res.write(`: heartbeat\n\n`);
   }, 15000);
 
-  event.node.req.on('close', () => {
+  // fermeture de la page : res.on('close'), pas req.on('close') (voir CLAUDE.md)
+  event.node.res.on('close', () => {
     clearInterval(heartbeat);
     emitter.stop();
   });

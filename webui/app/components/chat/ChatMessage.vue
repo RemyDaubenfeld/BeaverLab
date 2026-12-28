@@ -8,6 +8,11 @@
 
   <!-- Réponse du modèle : réflexion repliable, Markdown, stats -->
   <div v-else class="group">
+    <!-- l'autre moteur a été vidé de la carte graphique pour faire de la place (voir chatProviders.service.ts) -->
+    <p v-for="notice in message.notices ?? []" :key="notice" class="mb-1.5 flex items-center gap-1.5 text-xs text-bc-text-secondary">
+      <ArrowsRightLeftIcon class="h-3.5 w-3.5 shrink-0 text-bc-text-muted" />
+      {{ notice }}
+    </p>
     <div v-if="message.thinking" class="mb-2">
       <button
         type="button"
@@ -72,7 +77,7 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { LightBulbIcon, ChevronDownIcon, ClipboardDocumentIcon, CodeBracketIcon } from '@heroicons/vue/24/outline'
+import { LightBulbIcon, ChevronDownIcon, ClipboardDocumentIcon, CodeBracketIcon, ArrowsRightLeftIcon } from '@heroicons/vue/24/outline'
 
 const props = defineProps({
   message: { type: Object, required: true },
@@ -101,7 +106,10 @@ const fmtSec = (s) => (s == null ? null : s < 10 ? `${s.toFixed(1)} s` : `${Math
 const statParts = computed(() => {
   const s = props.message.stats
   const parts = []
-  if (props.message.model) parts.push({ label: props.message.model, title: 'Modèle qui a produit cette réponse' })
+  if (props.message.model) {
+    const via = props.message.provider_name ? ` (${props.message.provider_name})` : ''
+    parts.push({ label: `${props.message.model}${via}`, title: via ? `Modèle qui a produit cette réponse, dans ${props.message.provider_name}` : 'Modèle qui a produit cette réponse, dans Ollama' })
+  }
   if (!s) return parts
   if (s.tokens != null) parts.push({ label: `${s.tokens} tokens`, title: 'Tokens générés (réflexion comprise)' })
   if (s.tokens_per_sec != null) parts.push({ label: `${s.tokens_per_sec} tok/s`, title: 'Vitesse de génération (hors lecture du prompt)' })

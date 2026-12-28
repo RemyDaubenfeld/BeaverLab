@@ -18,6 +18,25 @@ let abortController = null
 // le corps contient tout l'historique, l'enregistrer à chaque réponse ferait grossir le fichier au carré.
 const rawExchanges = reactive(new Map())
 
+// Modèles des fournisseurs ajoutés (presets llama.cpp…), par fournisseur : [{ provider, provider_name, models, error? }].
+// Ceux d'Ollama viennent de useModels(). Une conversation garde l'id de son fournisseur ('ollama' par défaut).
+const providerGroups = ref([])
+const OLLAMA = 'ollama'
+
+async function loadProviderModels() {
+  try {
+    providerGroups.value = await $fetch('/api/chat/provider-models')
+  } catch {
+    providerGroups.value = []
+  }
+}
+
+/** Nom affiché d'un fournisseur (id inconnu, par ex. supprimé : l'id lui-même). */
+function providerName(id) {
+  if (!id || id === OLLAMA) return 'Ollama'
+  return providerGroups.value.find((g) => g.provider === id)?.provider_name ?? id
+}
+
 const DEFAULT_TITLE = 'Nouvelle conversation'
 // null = valeur du modèle (ou du serveur Ollama pour keep_alive) ; mêmes clés que ChatOptions (chat.service.ts)
 const DEFAULT_OPTIONS = () => ({
@@ -30,13 +49,14 @@ function newId() {
   return `${new Date().toISOString().replace(/[:.]/g, '-')}-${Math.random().toString(36).slice(2, 8)}`
 }
 
-function newConversation(model = null) {
+function newConversation(model = null, provider = null) {
   // reprend les réglages de la conversation précédente : on enchaîne souvent plusieurs essais avec le même modèle
   const previous = conversation.value
   conversation.value = {
     id: newId(),
     title: DEFAULT_TITLE,
     model: model ?? previous?.model ?? null,
+    provider: (model ? provider : previous?.provider) ?? OLLAMA,
     system: previous?.system ?? '',
     options: previous ? { ...DEFAULT_OPTIONS(), ...previous.options } : DEFAULT_OPTIONS(),
     think: previous?.think ?? true,
@@ -61,6 +81,7 @@ async function openConversation(id) {
     const c = await $fetch(`/api/chat/conversations/${id}`)
     // conversations enregistrées avant l'ajout d'un réglage : les réglages manquants prennent « valeur du modèle »
     c.options = { ...DEFAULT_OPTIONS(), ...c.options }
+    c.provider ??= OLLAMA // conversations d'avant le choix du fournisseur (18/12) : toutes avec Ollama
     conversation.value = c
   } catch (e) {
     errorMessage.value = e.data?.statusMessage ?? 'Impossible d\'ouvrir la conversation'
@@ -160,7 +181,13 @@ async function generate(think, { continuing = false } = {}) {
   const history = c.messages
     .filter((m) => !m.error)
     .map((m) => ({ role: m.role, content: m.content }))
-  if (!continuing) c.messages.push({ role: 'assistant', content: '', thinking: '', model: c.model })
+  const viaProvider = c.provider !== OLLAMA
+  if (!continuing) {
+    c.messages.push({
+      role: 'assistant', content: '', thinking: '', model: c.model,
+      ...(viaProvider ? { provider: c.provider, provider_name: providerName(c.provider) } : {}),
+    })
+  }
   const reply = c.messages.at(-1) // objet réactif : chaque morceau reçu met l'affichage à jour
   if (reply.thinking === undefined) reply.thinking = ''
   const previousStats = continuing ? reply.stats : null
@@ -171,12 +198,13 @@ async function generate(think, { continuing = false } = {}) {
   let ttftSec = null
   let lastChunk = null
   let request = null
+  let endpoint = null
 
   try {
     const response = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: c.model, messages: history, system: c.system, options: c.options, think, continue: continuing }),
+      body: JSON.stringify({ model: c.model, provider: c.provider, messages: history, system: c.system, options: c.options, think, continue: continuing }),
       signal: abortController.signal,
     })
     if (!response.ok || !response.body) {
@@ -196,9 +224,15 @@ async function generate(think, { continuing = false } = {}) {
       for (const line of lines) {
         if (!line.trim()) continue
         const chunk = JSON.parse(line)
-        // 1re ligne ajoutée par le serveur : le corps exact envoyé à Ollama (vue « requête brute »)
+        // 1re ligne ajoutée par le serveur : le corps exact envoyé au moteur (vue « requête brute »)
         if (chunk.beavercode_request) {
           request = chunk.beavercode_request
+          endpoint = chunk.beavercode_endpoint ?? null
+          continue
+        }
+        // modèle de l'autre moteur déchargé de la carte graphique pour faire de la place
+        if (chunk.beavercode_notice) {
+          reply.notices = [...(reply.notices ?? []), chunk.beavercode_notice]
           continue
         }
         // erreur en cours de flux (ex. CUDA out of memory) : Ollama envoie {"error": "..."} après un statut 200
@@ -223,7 +257,7 @@ async function generate(think, { continuing = false } = {}) {
     // nombre de « Continuer » appliqués à cette réponse (les stats affichées sont celles du dernier morceau)
     if (continuing && reply.stats) reply.stats.continued = (previousStats?.continued ?? 0) + 1
     if (!reply.thinking) delete reply.thinking
-    if (request) rawExchanges.set(toRaw(reply), { request, done: lastChunk })
+    if (request) rawExchanges.set(toRaw(reply), { request, endpoint, provider: providerName(c.provider), done: lastChunk })
     streaming.value = false
     abortController = null
     await saveConversation()
@@ -254,6 +288,9 @@ export function useChat() {
   return {
     conversations,
     conversation,
+    providerGroups,
+    providerName,
+    loadProviderModels,
     streaming,
     errorMessage,
     canRegenerate,

@@ -49,7 +49,9 @@ export function useVramFit() {
     // Ollama sait répartir un modèle sur plusieurs GPU : on additionne
     const totalMB = gpus.value.reduce((sum, g) => sum + g.memoryTotalMB, 0)
     const usedMB = gpus.value.reduce((sum, g) => sum + g.memoryUsedMB, 0)
-    const ollamaBytes = (loadedModels.value ?? []).reduce((sum, m) => sum + (m.size_vram ?? 0), 0)
+    // seuls les modèles d'Ollama libèrent de la place pour un modèle d'Ollama : ceux de llama.cpp comptent
+    // comme « autre chose » qui occupe la VRAM
+    const ollamaBytes = (loadedModels.value ?? []).filter((m) => m.provider === 'ollama').reduce((sum, m) => sum + (m.size_vram ?? 0), 0)
     const otherBytes = Math.max(0, usedMB * 1024 ** 2 - ollamaBytes)
     return Math.max(0, totalMB * 1024 ** 2 - otherBytes - OLLAMA_RESERVE_BYTES)
   })

@@ -19,8 +19,29 @@ const PYTHON_BIN = process.env.BENCHMARK_PYTHON_BIN || 'python3';
 export const RESULTS_DIR = fileURLToPath(new URL('../../../benchmark_tool/results/', import.meta.url));
 
 // Le benchmark Python lit l'URL d'Ollama dans OLLAMA_BASE_URL (lib/config.py) : on lui passe celle des
-// réglages de la WebUI, pour que gestion des modèles et benchmark parlent au même serveur
-const pythonEnv = () => ({ ...process.env, OLLAMA_BASE_URL: getOllamaUrl() });
+// réglages de la WebUI, pour que gestion des modèles et benchmark parlent au même serveur.
+// Partie 3 de l'étape 4bis (18/12) : adresse et clé API du fournisseur llama.cpp (modèles « llama.cpp/<preset> »
+// de la liste mixte) — la clé en variable d'environnement, jamais en argument (lisible par tous avec `ps`).
+// Un seul serveur llama.cpp par run : le fournisseur global s'il est de ce type (c'est de lui que viennent les
+// presets proposés dans l'onglet Tests), sinon le premier de ce type — utile pour reprendre un run en pause
+// lancé avant un changement de fournisseur global. Les résultats s'appellent « llama.cpp/<preset> », sans dire
+// de quel serveur ils viennent.
+export const benchmarkLlamacppProvider = () => {
+  const { providers = [], global_provider } = getSettings();
+  const llamacpp = providers.filter((p) => p.type === 'llamacpp');
+  return llamacpp.find((p) => p.id === global_provider) ?? llamacpp[0];
+};
+
+function pythonEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, OLLAMA_BASE_URL: getOllamaUrl() };
+  delete env.LLAMACPP_API_KEY; // jamais une clé héritée de l'environnement de la WebUI à la place de celle des réglages
+  const llamacpp = benchmarkLlamacppProvider();
+  if (llamacpp) {
+    env.LLAMACPP_BASE_URL = llamacpp.url;
+    if (llamacpp.api_key) env.LLAMACPP_API_KEY = llamacpp.api_key;
+  }
+  return env;
+}
 
 export type LogEmitter = {
   runId: string;
@@ -174,12 +195,13 @@ export function runBenchmarkStream(params: BenchmarkRunRequest): LogEmitter {
   const listeners: Array<(line: string) => void> = [];
   const closeListeners: Array<() => void> = [];
 
+  // un morceau lu peut couper un événement en deux (un test_result avec une longue réponse) : la fin incomplète
+  // attend le morceau suivant, sinon l'événement était perdu (JSON illisible)
+  let rest = '';
   const emit = (buf: Buffer) => {
-    buf
-      .toString('utf8')
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .forEach((line) => listeners.forEach((cb) => cb(line)));
+    const parts = (rest + buf.toString('utf8')).split(/\r?\n/);
+    rest = parts.pop() ?? '';
+    parts.filter(Boolean).forEach((line) => listeners.forEach((cb) => cb(line)));
   };
 
   // tests terminés ou écartés : ce qui ne sera pas à repasser après une pause
@@ -207,6 +229,8 @@ export function runBenchmarkStream(params: BenchmarkRunRequest): LogEmitter {
     }
   });
   proc.on('close', () => {
+    if (rest) listeners.forEach((cb) => cb(rest)); // dernière ligne sans retour à la ligne
+    rest = '';
     if (activeRun === tracked) activeRun = null;
     closeListeners.forEach((cb) => cb());
   });

@@ -135,7 +135,8 @@ const showLoaded = ref(false)
 // prochain modèle à se décharger (le plus proche de l'expiration) → compte à rebours dans la barre
 const { remaining } = useKeepAlive()
 const nextUnload = computed(() => {
-  const items = loadedModels.value.map((m) => ({ name: m.name, ...remaining(m.expires_at) }))
+  // seuls les modèles d'Ollama ont une expiration ; ceux de llama.cpp restent chargés jusqu'à leur déchargement
+  const items = loadedModels.value.filter((m) => m.expires_at).map((m) => ({ name: m.name, ...remaining(m.expires_at) }))
   if (!items.length) return null
   const timed = items.filter((i) => !i.unlimited).sort((a, b) => a.remainingMs - b.remainingMs)
   return timed[0] ?? items[0] // tous illimités → « illimité »

@@ -29,7 +29,7 @@
       <div class="flex items-center gap-2 mb-2 flex-wrap">
         <h2 class="font-display text-sm font-semibold uppercase tracking-wide text-bc-text-secondary">1. Modèles à tester</h2>
         <span class="text-xs text-bc-text-secondary">
-          ({{ selectedModels.length }}/{{ modelList?.length ?? 0 }} sélectionnés<template v-if="hiddenSelectedCount">, dont {{ hiddenSelectedCount }} masqué{{ hiddenSelectedCount > 1 ? 's' : '' }}</template>)
+          ({{ selectedModels.length }}/{{ testableModels.length }} sélectionnés<template v-if="hiddenSelectedCount">, dont {{ hiddenSelectedCount }} masqué{{ hiddenSelectedCount > 1 ? 's' : '' }}</template>)
         </span>
         <label class="flex items-center gap-1.5 text-xs text-bc-text-secondary cursor-pointer select-none">
           <input
@@ -49,31 +49,52 @@
           Non testés uniquement ({{ untestedCount }})
         </label>
       </div>
-      <p v-if="!modelList" class="text-sm text-bc-text-secondary">Chargement des modèles…</p>
+      <p v-if="!modelList || !globalProvider" class="text-sm text-bc-text-secondary">Chargement des modèles…</p>
       <details v-else class="group rounded-bc border border-bc-border bg-bc-surface-alt">
         <summary class="flex items-center gap-1.5 px-3 py-2 text-sm text-bc-text-secondary cursor-pointer select-none">
           <span>Sélectionner modèles</span>
           <ChevronDownIcon class="w-4 h-4 text-bc-text-muted shrink-0 transition-transform group-open:rotate-180" />
         </summary>
         <div class="border-t border-bc-border p-3">
-          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-3 gap-y-1.5 max-h-64 overflow-y-auto">
-            <label
-              v-for="model in visibleModels"
-              :key="model.name"
-              class="flex items-center gap-1.5 text-sm text-bc-text-secondary cursor-pointer select-none"
-            >
-              <input type="checkbox" :value="model.name" v-model="selectedModels" class="accent-bc-orange shrink-0" :disabled="running" />
-              <span class="truncate font-mono" :title="model.name">{{ model.name }}</span>
-              <span
-                v-if="scores[model.name]"
-                class="shrink-0 font-mono text-[10px]"
-                :class="scoreColorClass(scores[model.name].avg_score)"
-                :title="`Déjà testé : ${scores[model.name].total_tests} tests au comparatif`"
+          <!-- modèles du fournisseur global seulement (Paramétrage → Général) -->
+          <p class="mb-2 text-xs text-bc-text-secondary">
+            Modèles de <span class="font-medium text-bc-text-primary">{{ globalProvider.name }}</span>.
+            <template v-if="!ollamaGlobal">Le juge tourne toujours dans Ollama.</template>
+          </p>
+          <div class="max-h-72 overflow-y-auto space-y-3">
+            <div v-for="group in modelGroups" :key="group.id">
+              <h3
+                v-if="modelGroups.length > 1"
+                class="mb-1.5 font-display text-xs font-medium uppercase tracking-wide text-bc-text-secondary"
               >
-                {{ scores[model.name].avg_score.toFixed(1) }}
-              </span>
-            </label>
-            <p v-if="!visibleModels.length" class="col-span-full text-xs text-bc-text-secondary">Tous les modèles ont déjà été testés.</p>
+                {{ group.label }}
+              </h3>
+              <p v-if="group.error" class="text-xs text-bc-warning">{{ group.error }} — ses modèles ne sont pas proposés.</p>
+              <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-3 gap-y-1.5">
+                <label
+                  v-for="model in group.models"
+                  :key="model.name"
+                  class="flex items-center gap-1.5 text-sm text-bc-text-secondary cursor-pointer select-none"
+                >
+                  <input type="checkbox" :value="model.name" v-model="selectedModels" class="accent-bc-orange shrink-0" :disabled="running" />
+                  <span
+                    class="truncate font-mono"
+                    :title="model.preset ? `${model.name}${model.ollama_model ? ` — même fichier que ${model.ollama_model} dans Ollama` : ''}` : model.name"
+                  >{{ model.preset ?? model.name }}</span>
+                  <span
+                    v-if="scores[model.name]"
+                    class="shrink-0 font-mono text-[10px]"
+                    :class="scoreColorClass(scores[model.name].avg_score)"
+                    :title="`Déjà testé : ${scores[model.name].total_tests} tests au comparatif`"
+                  >
+                    {{ scores[model.name].avg_score.toFixed(1) }}
+                  </span>
+                </label>
+              </div>
+              <p v-if="!group.models.length && !group.error" class="text-xs text-bc-text-secondary">
+                {{ untestedOnly ? 'Tous les modèles ont déjà été testés.' : 'Aucun modèle.' }}
+              </p>
+            </div>
           </div>
         </div>
       </details>
@@ -360,11 +381,39 @@ const { data: comparison, refresh: refreshComparison } = useFetch('/api/benchmar
 const scores = computed(() => Object.fromEntries((comparison.value ?? []).map((e) => [e.model, e])))
 watch(running, (isRunning, wasRunning) => { if (wasRunning && !isRunning) refreshComparison() })
 
+// Modèles proposés : ceux du FOURNISSEUR GLOBAL seulement (Paramétrage → Général). Ollama : sa liste ;
+// fournisseur ajouté : ses presets (llama.cpp : « llama.cpp/<preset> », capacités de leur jumeau dans Ollama).
+// Le juge, lui, reste choisi parmi les modèles d'Ollama, où il tourne toujours.
+const globalProvider = ref(null) // { id, name } ; null = pas encore lu
+const providerGroups = ref([])
+async function loadProviderModels() {
+  try {
+    const r = await $fetch('/api/benchmark/provider-models')
+    globalProvider.value = { id: r.global, name: r.global_name }
+    providerGroups.value = r.groups
+  } catch {
+    globalProvider.value = { id: 'ollama', name: 'Ollama' }
+    providerGroups.value = []
+  }
+}
+const ollamaGlobal = computed(() => globalProvider.value?.id === 'ollama')
+
+const testableModels = computed(() =>
+  ollamaGlobal.value ? (modelList.value ?? []) : providerGroups.value.flatMap((g) => g.models))
+// liste changée (fournisseur global modifié, modèle supprimé) : on ne garde coché que ce qui est encore proposé
+watch(testableModels, (models) => {
+  if (!globalProvider.value || (ollamaGlobal.value && !modelList.value)) return
+  const names = new Set(models.map((m) => m.name))
+  selectedModels.value = selectedModels.value.filter((n) => names.has(n))
+})
+
 const untestedOnly = ref(false)
-const visibleModels = computed(() =>
-  (modelList.value ?? []).filter((m) => !untestedOnly.value || !scores.value[m.name])
-)
-const untestedCount = computed(() => (modelList.value ?? []).filter((m) => !scores.value[m.name]).length)
+const isVisible = (m) => !untestedOnly.value || !scores.value[m.name]
+const visibleModels = computed(() => testableModels.value.filter(isVisible))
+const modelGroups = computed(() => (ollamaGlobal.value
+  ? [{ id: 'ollama', label: 'Ollama', models: (modelList.value ?? []).filter(isVisible) }]
+  : providerGroups.value.map((g) => ({ id: g.provider, label: g.provider_name, error: g.error, models: g.models.filter(isVisible) }))))
+const untestedCount = computed(() => testableModels.value.filter((m) => !scores.value[m.name]).length)
 // modèles cochés mais masqués par le filtre : ils seront quand même testés, on le signale
 const hiddenSelectedCount = computed(() => {
   const visible = new Set(visibleModels.value.map((m) => m.name))
@@ -441,7 +490,7 @@ async function loadManifest() {
 // TOUTES les capacités qu'elle requiert.
 const availableCategoryIds = computed(() => {
   if (!manifest.value || !modelList.value) return new Set()
-  const selected = modelList.value.filter((m) => selectedModels.value.includes(m.name))
+  const selected = testableModels.value.filter((m) => selectedModels.value.includes(m.name))
   const available = new Set()
   for (const category of manifest.value.categories) {
     const required = categoryRequiredCapabilities[category.id] ?? ['completion']
@@ -525,6 +574,7 @@ watch(availableCategoryIds, syncSelectedTestsWithAvailability)
 onMounted(() => {
   loadManifest()
   loadPausedRun()
+  loadProviderModels()
 })
 
 // « Tout sélectionner » agit sur les modèles AFFICHÉS (avec le filtre : tous les non testés)
@@ -572,7 +622,7 @@ const testCategory = computed(() => {
 const runPlan = computed(() => {
   const plan = {}
   for (const name of selectedModels.value) {
-    const caps = modelList.value?.find((m) => m.name === name)?.capabilities ?? []
+    const caps = testableModels.value.find((m) => m.name === name)?.capabilities ?? []
     const ids = selectedTests.value.filter((id) =>
       (categoryRequiredCapabilities[testCategory.value[id]] ?? ['completion']).every((cap) => caps.includes(cap))
     )

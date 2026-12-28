@@ -53,16 +53,29 @@
         </div>
       </div>
 
-      <!-- Ollama : en ligne + version -->
-      <div class="mt-2 flex items-center gap-2 border-t border-bc-border pt-3 text-xs">
-        <span
-          class="size-2 shrink-0 rounded-full"
-          :class="status == null ? 'bg-bc-text-muted' : status.online ? 'bg-bc-green' : 'bg-bc-danger'"
-          aria-hidden="true"
-        />
-        <span v-if="status == null" class="text-bc-text-secondary">Ollama…</span>
-        <span v-else-if="status.online" class="font-mono text-bc-text-primary">Ollama {{ status.version }}</span>
-        <span v-else class="font-mono text-bc-danger" :title="`Ollama ne répond pas sur ${status.url ?? 'l\'URL configurée'} (Paramétrage → WebUI)`">Ollama hors ligne</span>
+      <!-- Fournisseur global seulement (Paramétrage → Général) : Ollama, ou le fournisseur ajouté choisi — même si
+           Ollama tourne toujours à côté (stockage des modèles, juge du benchmark) -->
+      <div class="mt-2 border-t border-bc-border pt-3 text-xs">
+        <div v-if="!globalProvider" class="flex items-center gap-2">
+          <span
+            class="size-2 shrink-0 rounded-full"
+            :class="status == null ? 'bg-bc-text-muted' : status.online ? 'bg-bc-green' : 'bg-bc-danger'"
+            aria-hidden="true"
+          />
+          <span v-if="status == null" class="text-bc-text-secondary">Ollama…</span>
+          <span v-else-if="status.online" class="font-mono text-bc-text-primary">Ollama {{ status.version }}</span>
+          <span v-else class="font-mono text-bc-danger" :title="`Ollama ne répond pas sur ${status.url ?? 'l\'URL configurée'} (Paramétrage → Général)`">Ollama hors ligne</span>
+        </div>
+        <div v-else class="flex items-center gap-2" :title="globalProvider.online ? (globalProvider.version ? `Version ${globalProvider.version}` : '') : globalProvider.message">
+          <span
+            class="size-2 shrink-0 rounded-full"
+            :class="globalProvider.online ? 'bg-bc-green' : 'bg-bc-danger'"
+            aria-hidden="true"
+          />
+          <span class="min-w-0 truncate font-mono" :class="globalProvider.online ? 'text-bc-text-primary' : 'text-bc-danger'">
+            {{ globalProvider.name }}{{ globalProvider.online ? (globalProvider.version ? ` ${shortVersion(globalProvider.version)}` : '') : ' hors ligne' }}
+          </span>
+        </div>
       </div>
 
       <!-- Stockage : barre du disque (modèles Ollama / reste occupé / libre) + chiffres -->
@@ -95,7 +108,7 @@ const navigation = [
   { name: 'WebUI', href: '/webui', icon: ChatBubbleLeftRightIcon },
   { name: 'Modèles', href: '/models', icon: CircleStackIcon },
   { name: 'Benchmark', href: '/benchmark', icon: ChartBarIcon },
-  { name: 'Paramètrage', href: '/settings', icon: WrenchScrewdriverIcon},
+  { name: 'Paramétrage', href: '/settings', icon: WrenchScrewdriverIcon},
   { name: 'Plugins', href: '/plugins', icon: ServerIcon},
   { name: 'Logs', href: '/logs', icon: ExclamationCircleIcon }
 ]
@@ -104,6 +117,9 @@ const { cpuBrand, cpuCores, cpuPhysicalCores, ramTotalMB, gpus } = useSystem()
 const { status } = useOllamaStatus()
 
 const storage = computed(() => status.value?.storage ?? null)
+const globalProvider = computed(() => status.value?.global ?? null)
+// llama.cpp : « b13043-6606b17dd » → « b13043 » (le code du commit ne tient pas dans la barre ; complet au survol)
+const shortVersion = (v) => v.replace(/-[0-9a-f]{7,}$/, '')
 // modèles Ollama (blobs, sans doublons) + GGUF importés gardés dans ~/.ollama/gguf
 const ollamaBytes = computed(() => (storage.value?.models_bytes ?? 0) + (storage.value?.gguf_bytes ?? 0))
 // le reste de l'espace occupé du disque (système, autres fichiers)

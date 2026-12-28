@@ -11,7 +11,7 @@ BeaverCode is a local-first AI workbench for a modest machine (developed on a la
 
 A coding agent harness, forked from OpenFox, is the next major piece. It is not integrated yet.
 
-> The UI and the project notes are in French.
+> The UI and the project notes are in French (English comming soon).
 
 ## Features
 

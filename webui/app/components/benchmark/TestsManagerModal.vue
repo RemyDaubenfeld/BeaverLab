@@ -132,7 +132,9 @@
           <span class="block mt-1 text-bc-text-secondary normal-case">
             <code class="font-mono">expected_args</code> : valeurs attendues des arguments (« a|b » l'une ou l'autre, « ~mot » contient, nombres exacts) ·
             <code class="font-mono">expected_calls</code> : plusieurs appels dans la même réponse, <code class="font-mono">[{"name": …, "args": {…}}]</code> ·
-            <code class="font-mono">expect_no_call</code> : <code class="font-mono">true</code> si aucun outil n'est utile (nom de l'outil attendu alors vide).
+            <code class="font-mono">expect_no_call</code> : <code class="font-mono">true</code> si aucun outil n'est utile ·
+            <code class="font-mono">expected_chain</code> + <code class="font-mono">tool_results</code> : appels enchaînés, un par tour, chaque appel recevant le faux résultat de son outil (<code class="font-mono">{"nom_outil": {…}}</code>) ; mots-clés = faits attendus dans la réponse finale.
+            Nom de l'outil attendu vide pour ces trois cas.
           </span>
         </label>
       </template>
@@ -263,7 +265,7 @@ const formError = ref('')
 const saving = ref(false)
 
 // vérifications facultatives d'un test d'outils (score_tool_test() dans benchmark.py), éditées en JSON
-const TOOL_CHECK_KEYS = ['expected_args', 'expected_calls', 'expect_no_call']
+const TOOL_CHECK_KEYS = ['expected_args', 'expected_calls', 'expect_no_call', 'expected_chain', 'tool_results']
 function toolChecksText(test) {
   const checks = Object.fromEntries(TOOL_CHECK_KEYS.filter((k) => test[k] !== undefined).map((k) => [k, test[k]]))
   return Object.keys(checks).length ? JSON.stringify(checks, null, 2) : ''

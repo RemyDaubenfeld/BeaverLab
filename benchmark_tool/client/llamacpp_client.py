@@ -68,6 +68,28 @@ def _image_url(b64: str) -> str:
     return f"data:{mime};base64,{b64}"
 
 
+def _openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Conversation au format d'Ollama → format OpenAI, pour les tours d'outils (appels enchaînés du benchmark,
+    run_tool_chain()) : dans un message assistant, chaque appel prend un `id` et `type: "function"`, ses arguments
+    passent de dict en texte JSON ; un message `tool` garde son `tool_call_id` (le serveur relie la réponse à
+    l'appel par lui) et perd `tool_name`, propre à Ollama. Les autres messages passent tels quels."""
+    out = []
+    for m in messages:
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            calls = []
+            for i, call in enumerate(m["tool_calls"]):
+                fn = call.get("function") or {}
+                args = fn.get("arguments")
+                calls.append({"id": call.get("id") or f"call_{i}", "type": "function",
+                              "function": {"name": fn.get("name", ""),
+                                           "arguments": args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False)}})
+            out.append({"role": "assistant", "content": m.get("content") or None, "tool_calls": calls})
+        elif m.get("role") == "tool":
+            out.append({"role": "tool", "tool_call_id": m.get("tool_call_id", ""), "content": m.get("content", "")})
+        else:
+            out.append(m)
+    return out
+
 def _parse_arguments(raw: str) -> Any:
     """Arguments d'un appel d'outil, recollés : dict si c'est du JSON valide (format d'Ollama), sinon le texte
     brut (un appel mal formé reste visible dans les résultats au lieu de disparaître)."""
@@ -218,6 +240,7 @@ class LlamaCppClient:
             parts = [{"type": "text", "text": last["content"]}]
             parts += [{"type": "image_url", "image_url": {"url": _image_url(b64)}} for b64 in images]
             messages = [*messages[:-1], {**last, "content": parts}]
+        messages = _openai_messages(messages)
 
         options = options or {}
         payload: dict[str, Any] = {

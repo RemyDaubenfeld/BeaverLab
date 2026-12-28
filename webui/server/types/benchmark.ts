@@ -18,6 +18,8 @@ export interface TestBankEntry {
   expected_args?: Record<string, unknown>
   expected_calls?: Array<{ name: string; args?: Record<string, unknown> }>
   expect_no_call?: boolean
+  expected_chain?: Array<{ name: string; args?: Record<string, unknown> }> // appels enchaînés, un par tour
+  tool_results?: Record<string, unknown> // faux résultat renvoyé au modèle, par nom d'outil (appels enchaînés)
 }
 
 export interface BenchmarkManifestTest {

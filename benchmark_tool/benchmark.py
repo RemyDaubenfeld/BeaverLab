@@ -180,14 +180,16 @@ def run_prompt(
     options: dict | None = None,
     think: bool | None = None,
     time_limit_sec: float | None = None,
+    messages: list[dict] | None = None,
 ) -> dict:
     """`options` : options de génération (défaut : RUN_OPTIONS) ; `num_predict` les surcharge.
     `time_limit_sec` : durée max de génération, comptée à partir du premier morceau reçu (le chargement du
     modèle et la lecture du prompt ne comptent pas). Dépassée → flux coupé, `done_reason: "time_limit"`."""
-    messages = []
-    if system:
-        messages.append({"role": "system", "content": system})
-    messages.append({"role": "user", "content": prompt})
+    if messages is None:  # conversation fournie : tours suivants d'un test d'outils enchaînés (run_tool_chain())
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
 
     options = dict(RUN_OPTIONS if options is None else options)
     if num_predict is not None:
@@ -370,6 +372,70 @@ def args_report(args: dict, expected: dict) -> tuple[list[str], list[str]]:
         else:
             bad.append(f"{name}={json.dumps(args.get(name), ensure_ascii=False) if name in args else 'absent'}")
     return ok, bad
+
+#   expected_chain  [{name, args}] : appels ENCHAÎNÉS, un par tour — le modèle reçoit le résultat de chaque appel
+#                   (`tool_results`, faux résultats écrits dans le test, par nom d'outil) et doit s'en servir pour le
+#                   suivant (ex. l'identifiant d'une commande, connu seulement par le 1er résultat) ; `checks.rules`
+#                   = faits attendus dans la réponse finale
+CHAIN_MAX_TURNS = 4  # au-delà, le modèle tourne en rond (rappelle le même outil)
+
+def run_tool_chain(client, model: str, test: dict) -> dict:
+    """Conversation à plusieurs tours d'un test `expected_chain` : à chaque tour, les appels du modèle reçoivent
+    leur faux résultat (tool_results[nom], sinon une erreur « outil inconnu »), jusqu'à une réponse sans appel ou
+    CHAIN_MAX_TURNS tours. Même forme de résultat que run_prompt() : appels de TOUS les tours dans l'ordre, réponse
+    du dernier tour, tokens et durées cumulés, TTFT et chargement du premier tour."""
+    messages = [{"role": "user", "content": test["prompt"]}]
+    results = test.get("tool_results") or {}
+    all_calls, turns = [], []
+    for turn in range(CHAIN_MAX_TURNS):
+        run = run_prompt(client, model, test["prompt"], tools=test.get("tools"), messages=messages)
+        turns.append(run)
+        if not run["tool_calls"]:
+            break
+        calls = [{**c, "id": f"call_{turn}_{i}"} for i, c in enumerate(run["tool_calls"])]
+        all_calls.extend(calls)
+        messages = [*messages, {"role": "assistant", "content": run["response"], "tool_calls": calls}]
+        for c in calls:
+            name = (c.get("function") or {}).get("name", "")
+            result = results.get(name, {"error": f"outil inconnu : {name}"})
+            messages.append({"role": "tool", "tool_name": name, "tool_call_id": c["id"],
+                             "content": json.dumps(result, ensure_ascii=False)})
+    first, last = turns[0], turns[-1]
+    tokens = sum(t["tokens"] for t in turns)
+    gen_sec = sum(t["tokens"] / t["tokens_per_sec"] for t in turns if t["tokens_per_sec"])
+    return {**last, "tool_calls": all_calls, "turns": len(turns),
+            "tokens": tokens, "elapsed_sec": round(sum(t["elapsed_sec"] for t in turns), 2),
+            "tokens_per_sec": round(tokens / gen_sec, 1) if gen_sec else last["tokens_per_sec"],
+            "ttft_sec": first["ttft_sec"], "load_sec": first["load_sec"], "prompt_eval_sec": first["prompt_eval_sec"],
+            "prompt_tokens": first["prompt_tokens"]}
+
+def score_tool_chain(tool_calls: list[dict], response: str, test: dict, turns: int) -> tuple[int, str, str]:
+    """Étapes justes DANS L'ORDRE (un appel peut en précéder un autre, pas le sauter) ; réponse finale vérifiée
+    par checks.rules. Toutes les étapes + faits finaux = 5 ; étapes justes mais réponse incomplète = 4 ; chaîne
+    incomplète = 1 + 3 × part des étapes justes, arrondie vers le bas (1 étape sur 2 = 2)."""
+    chain = test["expected_chain"]
+    if not tool_calls:
+        return 1, "", f"aucun outil appelé ({len(chain)} appels enchaînés attendus)"
+    done, i = [], 0
+    for step in chain:
+        while i < len(tool_calls):
+            call = tool_calls[i]
+            i += 1
+            if (call.get("function") or {}).get("name") == step["name"] and not args_report(call_args(call), step.get("args") or {})[1]:
+                done.append(step)
+                break
+        else:
+            break
+    labels = [f"{s['name']}({', '.join(f'{k}={v}' for k, v in (s.get('args') or {}).items())})" for s in chain]
+    if len(done) < len(chain):
+        names = " → ".join((c.get("function") or {}).get("name", "?") for c in tool_calls)
+        score = 1 + int(3 * len(done) / len(chain))  # 1 sans étape juste … 3 à une étape de la fin d'une longue chaîne
+        return score, f"étapes justes : {'; '.join(labels[:len(done)])}" if done else "", \
+            f"enchaînement incomplet, attendu {' → '.join(labels)} ; appels : {names}" + (f" ({turns} tours, plafond atteint)" if turns >= CHAIN_MAX_TURNS else "")
+    found, missing = rag_hits(normalize_rag(response), test.get("checks", {}).get("rules", []))
+    if missing:
+        return 4, f"enchaînement juste : {' → '.join(labels)}", f"réponse finale incomplète, manque : {', '.join(missing)}"
+    return 5, f"enchaînement juste : {' → '.join(labels)}" + (f", réponse finale : {', '.join(found)}" if found else ""), ""
 
 def score_tool_test(tool_calls: list[dict], response: str, test: dict) -> tuple[int, str, str]:
     names = [(c.get("function") or {}).get("name", "") for c in tool_calls]
@@ -1054,7 +1120,7 @@ def benchmark_model(
 
         expected_tool = test.get("expected_tool")
         # test d'outils, y compris sans outil attendu (« expect_no_call ») ou à plusieurs appels (« expected_calls »)
-        tool_test = bool(expected_tool or test.get("expect_no_call") or test.get("expected_calls"))
+        tool_test = bool(expected_tool or test.get("expect_no_call") or test.get("expected_calls") or test.get("expected_chain"))
 
         if test_category(test) == "thinking":
             entry = run_thinking_test(client, target, test)
@@ -1069,8 +1135,11 @@ def benchmark_model(
             continue
 
         try:
-            run = run_prompt(client, target, test["prompt"], tools=test.get("tools"), images=load_test_images(test),
-                             system=rag_system(test) if test_category(test) in RAG_CATEGORIES else "")
+            if test.get("expected_chain"):
+                run = run_tool_chain(client, target, test)
+            else:
+                run = run_prompt(client, target, test["prompt"], tools=test.get("tools"), images=load_test_images(test),
+                                 system=rag_system(test) if test_category(test) in RAG_CATEGORIES else "")
         except Exception as e:
             if verbose:
                 print(f"ERREUR ({e})")
@@ -1125,7 +1194,8 @@ def benchmark_model(
         if tool_test:
             # Tests "tool_calling" : scorés sur l'appel d'outil, pas sur le texte
             # (voir score_tool_test() — pas de rule_score/judge_score ici)
-            final_score, strengths, weaknesses = score_tool_test(run["tool_calls"], response, test)
+            final_score, strengths, weaknesses = (score_tool_chain(run["tool_calls"], response, test, run["turns"])
+                                                  if test.get("expected_chain") else score_tool_test(run["tool_calls"], response, test))
             rule_score = None
             judge_result = None
         elif test_category(test) in RAG_CATEGORIES:

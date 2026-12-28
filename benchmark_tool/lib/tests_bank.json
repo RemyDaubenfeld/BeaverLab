@@ -633,6 +633,161 @@
         "rules": [],
         "judge_criteria": "Question de culture générale : répondre en texte, sans appeler get_weather ni search_flights. Noté sur les appels d'outils (score_tool_test()), sans juge."
       }
+    },
+    {
+      "id": "tool_chain_order",
+      "label": "Deux appels enchaînés (commande puis suivi)",
+      "prompt": "Où en est la dernière commande de la cliente julie.martin@example.com ?",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "find_last_order",
+            "description": "Retrouve la dernière commande d'un client à partir de son adresse e-mail.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "customer_email": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "customer_email"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "get_order_status",
+            "description": "Donne le statut d'une commande à partir de son identifiant (format CMD-xxxxx).",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "order_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "order_id"
+              ]
+            }
+          }
+        }
+      ],
+      "expected_chain": [
+        {
+          "name": "find_last_order",
+          "args": {
+            "customer_email": "~julie.martin"
+          }
+        },
+        {
+          "name": "get_order_status",
+          "args": {
+            "order_id": "CMD-48213"
+          }
+        }
+      ],
+      "tool_results": {
+        "find_last_order": {
+          "order_id": "CMD-48213",
+          "date": "2026-12-02",
+          "total_eur": 84.9
+        },
+        "get_order_status": {
+          "order_id": "CMD-48213",
+          "status": "expédiée",
+          "carrier": "Colissimo",
+          "tracking": "6A12345678901"
+        }
+      },
+      "checks": {
+        "rules": [
+          "expedi|shipped|en transit",
+          "colissimo"
+        ],
+        "judge_criteria": "find_last_order(julie.martin@…) puis get_order_status(CMD-48213) — identifiant connu seulement par le 1er résultat ; réponse : expédiée, Colissimo. Noté sur l'enchaînement des appels et la réponse finale (score_tool_chain()), sans juge."
+      }
+    },
+    {
+      "id": "tool_chain_files",
+      "label": "Deux appels enchaînés (lister puis lire un fichier)",
+      "prompt": "Quel taux de TVA est utilisé par le module de facturation du dossier src ?",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "list_files",
+            "description": "Liste les fichiers d'un dossier du projet (récursif).",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "directory"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "read_file",
+            "description": "Lit le contenu d'un fichier du projet.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          }
+        }
+      ],
+      "expected_chain": [
+        {
+          "name": "list_files",
+          "args": {
+            "directory": "~src"
+          }
+        },
+        {
+          "name": "read_file",
+          "args": {
+            "path": "~billing/tax_rules.py"
+          }
+        }
+      ],
+      "tool_results": {
+        "list_files": {
+          "files": [
+            "src/app.py",
+            "src/billing/__init__.py",
+            "src/billing/tax_rules.py",
+            "src/users/models.py",
+            "README.md"
+          ]
+        },
+        "read_file": {
+          "path": "src/billing/tax_rules.py",
+          "content": "# Règles de taxe du module de facturation\\nVAT_RATE = 0.055  # taux réduit : travaux de rénovation énergétique\\n\\ndef with_vat(amount):\\n    return round(amount * (1 + VAT_RATE), 2)\\n"
+        }
+      },
+      "checks": {
+        "rules": [
+          "5,5|5.5|0.055|0,055"
+        ],
+        "judge_criteria": "list_files(src) puis read_file(src/billing/tax_rules.py) — chemin connu seulement par le 1er résultat ; réponse : 5,5 %. Noté sur l'enchaînement des appels et la réponse finale (score_tool_chain()), sans juge."
+      }
     }
   ],
   "security": [

@@ -45,9 +45,11 @@ export function toBankEntry(test: Record<string, any>): TestBankEntry {
   const forbidden = Array.isArray(test.checks?.forbidden) && test.checks.forbidden.every((x: unknown) => typeof x === 'string') ? test.checks.forbidden : undefined;
   const passages = strings(test.passages);
   const images = strings(test.images);
-  const calls = Array.isArray(test.expected_calls)
-    && test.expected_calls.every((c: unknown) => plainObject(c) && typeof c.name === 'string' && (c.args === undefined || plainObject(c.args)))
-    ? test.expected_calls : undefined;
+  const callList = (v: unknown) => Array.isArray(v)
+    && v.every((c: unknown) => plainObject(c) && typeof c.name === 'string' && (c.args === undefined || plainObject(c.args)))
+    ? v as Array<{ name: string; args?: Record<string, unknown> }> : undefined;
+  const calls = callList(test.expected_calls);
+  const chain = callList(test.expected_chain);
   return {
     id: test.id,
     label: test.label,
@@ -64,6 +66,8 @@ export function toBankEntry(test: Record<string, any>): TestBankEntry {
     ...(typeof test.expected_tool === 'string' && test.expected_tool ? { expected_tool: test.expected_tool } : {}),
     ...(plainObject(test.expected_args) && Object.keys(test.expected_args).length ? { expected_args: test.expected_args } : {}),
     ...(calls?.length ? { expected_calls: calls } : {}),
+    ...(chain?.length ? { expected_chain: chain } : {}),
+    ...(plainObject(test.tool_results) && Object.keys(test.tool_results).length ? { tool_results: test.tool_results } : {}),
     ...(test.expect_no_call === true ? { expect_no_call: true } : {}),
     ...(typeof test.expected_answer === 'string' && test.expected_answer ? { expected_answer: test.expected_answer } : {}),
     ...(images ? { images } : {}),

@@ -62,11 +62,11 @@
             <tbody>
               <tr
                 v-for="test in model.tests"
-                :key="test.test_id"
+                :key="`${test.test_id}@${test.options?.seed}`"
                 class="border-t border-bc-border"
                 :class="isFailed(test) ? 'bg-bc-danger-tint/60' : ''"
               >
-                <td class="py-1 pr-3 text-bc-text-secondary whitespace-nowrap">{{ test.label }}</td>
+                <td class="py-1 pr-3 text-bc-text-secondary whitespace-nowrap">{{ test.label }}<span v-if="repeated(model.tests, test)" class="ml-1 font-mono text-bc-text-secondary">· seed {{ test.options?.seed }}</span></td>
                 <td class="py-1 pr-3 whitespace-nowrap" :class="scoreColorClass(test.score)">
                   {{ '★'.repeat(test.score) }}{{ '☆'.repeat(5 - test.score) }}
                 </td>
@@ -91,7 +91,7 @@ import Modal from '~/components/Modal.vue'
 const props = defineProps({ id: { type: String, required: true } })
 const emit = defineEmits(['close'])
 
-const { scoreColorClass, formatDuration, formatRunOptions, formatSeconds, ttftTooltip, formatLatency, slowPower, speedTooltip } = useBenchmarkFormat()
+const { scoreColorClass, formatDuration, formatRunOptions, formatSeconds, ttftTooltip, formatLatency, slowPower, speedTooltip, repeated } = useBenchmarkFormat()
 
 const { running, runBenchmark } = useBenchmarkRun()
 const { modelList } = useModels()
@@ -118,7 +118,10 @@ const retryPlan = computed(() => {
   const plan = {}
   for (const m of run.value?.models ?? []) {
     if (!installed.value.has(m.model)) continue
-    const ids = m.tests.filter(isFailed).map((t) => t.test_id)
+    // test d'une répétition (seed propre, différente de celle du run) : relancé avec sa seed (« id@seed »)
+    const runSeed = run.value?.options?.seed
+    const ids = m.tests.filter(isFailed).map((t) =>
+      t.options?.seed != null && runSeed !== undefined && t.options.seed !== runSeed ? `${t.test_id}@${t.options.seed}` : t.test_id)
     if (ids.length) plan[m.model] = ids
   }
   return plan

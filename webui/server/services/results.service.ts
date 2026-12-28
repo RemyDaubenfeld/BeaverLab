@@ -2,7 +2,7 @@ import { readdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RESULTS_DIR } from './benchmark.service';
-import type { BenchmarkRunFile, BenchmarkRunModelResult, BenchmarkRunSummary, BenchmarkTestResult } from '../types/benchmark';
+import type { BenchmarkRunFile, BenchmarkRunModelResult, BenchmarkRunSummary, BenchmarkTestResult, BenchmarkTestSample } from '../types/benchmark';
 
 // Comparatif des modèles : persisté à part des fichiers de run (un modèle
 // gardé "le mieux placé" doit rester dans le comparatif même si on supprime
@@ -116,13 +116,39 @@ function latencySummary(tests: BenchmarkTestResult[]): { ttftSec: number | null;
 // runs antérieurs au champ `error` : l'erreur ne se voit qu'au « ERREUR » de response_preview
 const isErrorTest = (t: BenchmarkTestResult) => t.error ?? t.response_preview?.startsWith('ERREUR') ?? false;
 
+// Réglages d'un test hors seed : deux passages ne se moyennent que s'ils ont été faits avec les mêmes. Clés triées,
+// comme json.dumps(sort_keys=True) dans options_key() (benchmark.py).
+function optionsKey(t: BenchmarkTestResult): string {
+  const o = (t.options ?? {}) as Record<string, unknown>;
+  return JSON.stringify(Object.fromEntries(Object.keys(o).filter((k) => k !== 'seed').sort().map((k) => [k, o[k]])));
+}
+const sampleOf = (t: BenchmarkTestResult): BenchmarkTestSample => ({ seed: t.options?.seed ?? null, score: t.score });
+
+// Répétitions (même test, autre seed) : un échantillon par seed (`samples`, seulement à partir de deux), note du
+// test = leur moyenne ; le reste de l'entrée est celui du dernier passage. Même seed = passage refait, il remplace
+// l'ancien. Réglages différents (hors seed) ou seed aléatoire (null) : le nouveau passage remplace tout.
+// Même règle que merge_test() dans benchmark.py — garder les deux identiques.
+function mergeTest(existing: BenchmarkTestResult | undefined, incoming: BenchmarkTestResult): BenchmarkTestResult {
+  const sample = sampleOf(incoming);
+  let samples: BenchmarkTestSample[] = [];
+  if (existing && sample.seed != null && optionsKey(existing) === optionsKey(incoming)) {
+    samples = (existing.samples ?? [sampleOf(existing)]).filter((s) => s.seed != null && s.seed !== sample.seed);
+  }
+  samples = [...samples, sample].sort((a, b) => (a.seed ?? -1) - (b.seed ?? -1));
+  const { samples: _ignored, ...merged } = incoming;
+  if (samples.length > 1) {
+    return { ...merged, score: Math.round((samples.reduce((s, x) => s + x.score, 0) / samples.length) * 100) / 100, samples };
+  }
+  return merged;
+}
+
 function mergeModelResult(existing: BenchmarkRunModelResult | undefined, incoming: BenchmarkRunModelResult): BenchmarkRunModelResult {
   const testsById = new Map<string, BenchmarkTestResult>();
   // Les tests en erreur (plantage, réflexion coupée…) n'entrent pas au comparatif : ce sont des mesures
   // manquantes, pas des 0/5. Ils restent dans le run, d'où on peut les relancer. Une erreur ne remplace
   // donc jamais un résultat valide déjà présent.
   for (const t of existing?.tests ?? []) if (!isErrorTest(t)) testsById.set(t.test_id, t);
-  for (const t of incoming.tests) if (!isErrorTest(t)) testsById.set(t.test_id, t);
+  for (const t of incoming.tests) if (!isErrorTest(t)) testsById.set(t.test_id, mergeTest(testsById.get(t.test_id), t));
   const tests = [...testsById.values()];
 
   const totalTests = tests.length;

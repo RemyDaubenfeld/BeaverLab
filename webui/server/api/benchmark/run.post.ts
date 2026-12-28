@@ -26,7 +26,8 @@ function validateOptions(options: unknown): BenchmarkRunOptions | undefined {
 }
 
 // Plan de relance : { "<modèle>": ["<id de test>", …] } — noms et ids vérifiés (pas de texte arbitraire
-// transmis à Python), au moins un test par modèle
+// transmis à Python), au moins un test par modèle. Un id peut porter une seed (« code_fizzbuzz@43 » :
+// répétition, voir get_tests_by_ids() dans benchmark.py)
 function validatePlan(plan: unknown): Record<string, string[]> | undefined {
   if (plan == null) return undefined;
   const invalid = () => createError({ statusCode: 400, statusMessage: 'Plan de tests invalide' });
@@ -35,7 +36,7 @@ function validatePlan(plan: unknown): Record<string, string[]> | undefined {
   if (!entries.length) throw invalid();
   for (const [model, ids] of entries) {
     if (!MODEL_NAME_RE.test(model)) throw invalid();
-    if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === 'string' && /^[\w-]+$/.test(id))) throw invalid();
+    if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === 'string' && /^[\w-]+(@\d{1,10})?$/.test(id))) throw invalid();
   }
   return plan as Record<string, string[]>;
 }

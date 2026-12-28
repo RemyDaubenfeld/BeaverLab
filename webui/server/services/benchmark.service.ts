@@ -114,8 +114,13 @@ interface ActiveRun {
   plan: Record<string, string[]>
   options?: BenchmarkRunRequest['options']
   judgeModel: string | null
-  done: Set<string> // `${modèle}\t${id de test}`
+  done: Set<string> // `${modèle}\t${id du plan}` : id de test, ou « id@seed » pour une répétition
+  skipped: Set<string> // `${modèle}\t${id de test}` écartés faute de capacité (toutes seeds confondues)
 }
+
+// un test du plan est fait s'il a été passé avec SA seed (« id@seed »), ou écarté faute de capacité
+const planDone = (run: ActiveRun, model: string, id: string) =>
+  run.done.has(`${model}\t${id}`) || run.skipped.has(`${model}\t${id.split('@')[0]}`);
 let activeRun: ActiveRun | null = null;
 
 export function getPausedRun(): PausedRun | null {
@@ -143,7 +148,7 @@ export async function pauseBenchmark(): Promise<PausedRun | null> {
   let total = 0;
   for (const [model, ids] of Object.entries(run.plan)) {
     total += ids.length;
-    const left = ids.filter((id) => !run.done.has(`${model}\t${id}`));
+    const left = ids.filter((id) => !planDone(run, model, id));
     if (left.length) plan[model] = left;
     remaining += left.length;
   }
@@ -189,7 +194,7 @@ export function runBenchmarkStream(params: BenchmarkRunRequest): LogEmitter {
 
   const proc = spawn(PYTHON_BIN, args, { env: pythonEnv() });
   const tracked: ActiveRun | null = params.plan
-    ? { runId, plan: params.plan, options: params.options, judgeModel: params.judgeModel, done: new Set() }
+    ? { runId, plan: params.plan, options: params.options, judgeModel: params.judgeModel, done: new Set(), skipped: new Set() }
     : null;
   activeRun = tracked;
   const listeners: Array<(line: string) => void> = [];
@@ -209,8 +214,11 @@ export function runBenchmarkStream(params: BenchmarkRunRequest): LogEmitter {
     if (!tracked) return;
     try {
       const e = JSON.parse(line);
-      if (e.event === 'test_result') tracked.done.add(`${e.model}\t${e.test_id}`);
-      else if (e.event === 'tests_skipped') for (const id of e.test_ids ?? []) tracked.done.add(`${e.model}\t${id}`);
+      if (e.event === 'test_result') {
+        // les deux formes : le plan dit « id » (seed du run) ou « id@seed » (répétition)
+        tracked.done.add(`${e.model}\t${e.test_id}`);
+        if (e.options?.seed != null) tracked.done.add(`${e.model}\t${e.test_id}@${e.options.seed}`);
+      } else if (e.event === 'tests_skipped') for (const id of e.test_ids ?? []) tracked.skipped.add(`${e.model}\t${id}`);
       else if (e.event === 'error' && e.model && /introuvable/.test(e.message ?? '')) {
         for (const id of tracked.plan[e.model] ?? []) tracked.done.add(`${e.model}\t${id}`); // modèle supprimé
       }

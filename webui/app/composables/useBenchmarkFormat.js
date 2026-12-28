@@ -133,6 +133,17 @@ export function formatLatency(tests) {
   return parts.join(' · ')
 }
 
+// test passé plusieurs fois dans un même run (répétitions, une seed par passage) : la seed le distingue à l'affichage
+function repeated(tests, test) {
+  return tests.filter((t) => t.test_id === test.test_id).length > 1
+}
+
+// infobulle de la note d'un test répété au comparatif (samples : un passage par seed, note = leur moyenne)
+function samplesTitle(test) {
+  if (!test.samples) return undefined
+  return `Moyenne de ${test.samples.length} passages : ${test.samples.map((s) => `seed ${s.seed} → ${s.score}/5`).join(', ')}`
+}
+
 export function useBenchmarkFormat() {
-  return { scoreColorClass, formatDuration, formatRunOptions, formatSeconds, ttftTooltip, formatLatency, formatPower, slowPower, speedTooltip, formatClock }
+  return { scoreColorClass, formatDuration, formatRunOptions, formatSeconds, ttftTooltip, formatLatency, formatPower, slowPower, speedTooltip, formatClock, repeated, samplesTitle }
 }

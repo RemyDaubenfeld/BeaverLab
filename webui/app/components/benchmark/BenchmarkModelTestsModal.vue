@@ -12,8 +12,9 @@
         <tbody>
           <tr v-for="test in tests" :key="test.test_id" class="border-t border-bc-border/60">
             <td class="py-1.5 pr-3 text-bc-text-secondary whitespace-nowrap">{{ test.label }}</td>
-            <td class="py-1.5 pr-3 whitespace-nowrap font-mono" :class="scoreColorClass(test.score)">
-              {{ '★'.repeat(test.score) }}{{ '☆'.repeat(5 - test.score) }}
+            <td class="py-1.5 pr-3 whitespace-nowrap font-mono" :class="scoreColorClass(test.score)" :title="samplesTitle(test)">
+              {{ '★'.repeat(Math.round(test.score)) }}{{ '☆'.repeat(5 - Math.round(test.score)) }}
+              <span v-if="test.samples" class="ml-1 text-bc-text-secondary">{{ test.samples.map((s) => s.score).join(' · ') }}</span>
             </td>
             <td class="py-1.5 pr-3 font-mono whitespace-nowrap" :class="slowPower(test.power) ? 'text-bc-warning' : 'text-bc-text-secondary'" :title="speedTooltip(test)">{{ test.tokens_per_sec }} tok/s</td>
             <td class="py-1.5 pr-3 text-bc-text-secondary font-mono whitespace-nowrap" :title="ttftTooltip(test)">TTFT {{ formatSeconds(test.ttft_sec) }}</td>
@@ -38,5 +39,5 @@ defineProps({
 })
 const emit = defineEmits(['close'])
 
-const { scoreColorClass, formatDuration, formatRunOptions, formatSeconds, ttftTooltip, formatLatency, slowPower, speedTooltip } = useBenchmarkFormat()
+const { scoreColorClass, formatDuration, formatRunOptions, formatSeconds, ttftTooltip, formatLatency, slowPower, speedTooltip, samplesTitle } = useBenchmarkFormat()
 </script>

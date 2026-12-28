@@ -107,8 +107,8 @@
           </div>
           <table class="w-full text-xs text-bc-text-secondary border-collapse mt-2">
             <tbody>
-              <tr v-for="test in results[model].tests" :key="test.test_id" class="border-t border-bc-border/60">
-                <td class="py-1 pr-3 text-bc-text-secondary whitespace-nowrap">{{ test.label }}</td>
+              <tr v-for="test in results[model].tests" :key="`${test.test_id}@${test.options?.seed}`" class="border-t border-bc-border/60">
+                <td class="py-1 pr-3 text-bc-text-secondary whitespace-nowrap">{{ test.label }}<span v-if="repeated(results[model].tests, test)" class="ml-1 font-mono text-bc-text-secondary">· seed {{ test.options?.seed }}</span></td>
                 <td class="py-1 pr-3 whitespace-nowrap font-mono" :class="scoreColorClass(test.score)">
                   {{ '★'.repeat(test.score) }}{{ '☆'.repeat(5 - test.score) }}
                 </td>
@@ -155,7 +155,7 @@ const {
   resumeBenchmark,
 } = useBenchmarkRun()
 
-const { scoreColorClass, formatDuration, formatSeconds, ttftTooltip, formatLatency, formatClock } = useBenchmarkFormat()
+const { scoreColorClass, formatDuration, formatSeconds, ttftTooltip, formatLatency, formatClock, repeated } = useBenchmarkFormat()
 
 const wallTitle = 'Temps réel écoulé : génération, chargement du modèle et passages du juge compris'
 

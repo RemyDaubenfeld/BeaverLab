@@ -87,6 +87,13 @@ export interface BenchmarkTestResult {
   prompt_eval_sec?: number | null
   prompt_tokens?: number | null
   error?: boolean // le modèle n'a pas pu répondre (absent des runs antérieurs : repli sur « ERREUR » dans response_preview)
+  // comparatif seulement : un passage par seed quand le test a été répété (score = leur moyenne), voir mergeTest()
+  samples?: BenchmarkTestSample[]
+}
+
+export interface BenchmarkTestSample {
+  seed: number | null
+  score: number
 }
 
 export interface BenchmarkRunModelResult {

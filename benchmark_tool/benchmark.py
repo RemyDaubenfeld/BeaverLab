@@ -526,15 +526,29 @@ def all_tests() -> list[dict]:
 # ─── Sélection manuelle de tests (UI) ────────────────────────────────────────
 
 def get_tests_by_ids(ids: list[str]) -> list[dict]:
-    """Sélection explicite de tests par id, utilisée quand --tests est fourni
-    (au lieu de tous les tests, all_tests())."""
-    wanted = set(ids)
+    """Sélection explicite de tests par id, utilisée quand --tests ou --plan est fourni
+    (au lieu de tous les tests, all_tests()).
+
+    Un id peut porter une seed : « code_fizzbuzz@43 » = ce test passé avec la seed 43 au lieu de celle du run
+    (répétitions, voir --repeats et le bouton « Répéter » du comparatif). Les tests sont rendus passage par
+    passage : d'abord tous ceux sans seed (ou de la première seed demandée), dans l'ordre de la banque, puis
+    ceux de la seed suivante… — un passage complet est enregistré avant d'entamer le suivant."""
+    by_seed: dict[int | None, set[str]] = {}
+    for raw in ids:
+        test_id, _, seed = raw.partition("@")
+        by_seed.setdefault(int(seed) if seed else None, set()).add(test_id)
     selected = []
-    for tests in TESTS.values():
-        for t in tests:
-            if t["id"] in wanted:
-                selected.append(t)
+    for seed, wanted in by_seed.items():
+        for tests in TESTS.values():
+            for t in tests:
+                if t["id"] in wanted:
+                    selected.append(t if seed is None else {**t, "_seed": seed})
     return selected
+
+def expand_repeats(tests: list[dict], repeats: int, base_seed: int) -> list[dict]:
+    """--repeats N : la liste de tests passée N fois, seeds base_seed, base_seed + 1… (une seed fixe donne
+    toujours la même réponse : répéter avec la même ne mesurerait rien)."""
+    return [{**t, "_seed": base_seed + k} for k in range(repeats) for t in tests]
 
 # ─── Manifest (catégories + tests + recommandations) ────────────────────────
 # Consommé par la WebUI (server/services/benchmark.service.ts) pour peupler
@@ -891,7 +905,9 @@ def benchmark_model(
     except Exception:
         capabilities = None  # Ollama ne répond pas sur /api/show : on ne filtre pas
     if capabilities is not None:
-        skipped = [t["id"] for t in tests if REQUIRED_CAPABILITY.get(test_category(t), "completion") not in capabilities]
+        # dict.fromkeys : sans doublon (un test répété avec plusieurs seeds), dans l'ordre
+        skipped = list(dict.fromkeys(t["id"] for t in tests
+                                     if REQUIRED_CAPABILITY.get(test_category(t), "completion") not in capabilities))
         if skipped:
             tests = [t for t in tests if t["id"] not in skipped]
             if stream_json:
@@ -925,9 +941,14 @@ def benchmark_model(
         if on_progress:
             on_progress(model_summary(model, detected_types, judge_model, results, total_tokens, total_time, extra))
 
+    # seed propre à un test (répétition, « id@seed ») : RUN_OPTIONS la porte le temps du test, et chaque entrée
+    # de résultat l'enregistre dans ses `options` (dict(RUN_OPTIONS)) ; remise à celle du run après la boucle
+    base_seed = RUN_OPTIONS["seed"]
     for test in tests:
+        RUN_OPTIONS["seed"] = test.get("_seed", base_seed)
         if verbose:
-            print(f"  [{test['id']}] {test['label']}... ", end="", flush=True)
+            seed = f" (seed {test['_seed']})" if "_seed" in test else ""
+            print(f"  [{test['id']}]{seed} {test['label']}... ", end="", flush=True)
 
         expected_tool = test.get("expected_tool")
 
@@ -1061,6 +1082,7 @@ def benchmark_model(
         if stream_json:
             emit_json({"event": "test_result", "model": model, **test_entry})
 
+    RUN_OPTIONS["seed"] = base_seed
     summary = model_summary(model, detected_types, judge_model, results, total_tokens, total_time, extra)
     BACKEND = None
     if stream_json:
@@ -1135,13 +1157,42 @@ def is_error_test(test: dict) -> bool:
         return bool(test["error"])
     return (test.get("response_preview") or "").startswith("ERREUR")
 
+def options_key(test: dict) -> str:
+    """Réglages d'un test hors seed : deux passages ne se moyennent que s'ils ont été faits avec les mêmes."""
+    options = {k: v for k, v in (test.get("options") or {}).items() if k != "seed"}
+    return json.dumps(options, sort_keys=True)
+
+def sample_of(test: dict) -> dict:
+    return {"seed": (test.get("options") or {}).get("seed"), "score": test["score"]}
+
+def merge_test(existing: dict | None, incoming: dict) -> dict:
+    """Répétitions (même test, autre seed) : le comparatif garde un échantillon par seed (`samples`, seulement à
+    partir de deux) et la note du test devient leur moyenne ; le reste de l'entrée (réponse, vitesse…) est celui du
+    dernier passage. Même seed = passage refait, il remplace l'ancien. Réglages différents (hors seed) ou seed
+    aléatoire (null) : les anciens échantillons ne se comparent plus, le nouveau passage remplace tout."""
+    sample = sample_of(incoming)
+    samples = []
+    if existing and sample["seed"] is not None and options_key(existing) == options_key(incoming):
+        samples = [s for s in existing.get("samples") or [sample_of(existing)]
+                   if s["seed"] is not None and s["seed"] != sample["seed"]]
+    samples = sorted(samples + [sample], key=lambda s: s["seed"] if s["seed"] is not None else -1)
+    merged = {k: v for k, v in incoming.items() if k != "samples"}
+    if len(samples) > 1:
+        merged["score"] = js_round(sum(s["score"] for s in samples) / len(samples), 2)
+        merged["samples"] = samples
+    return merged
+
 def merge_model_result(existing: dict | None, incoming: dict) -> dict:
-    """Fusion au niveau du test : un test déjà présent (même test_id) est remplacé, un test inédit ajouté, les
-    autres gardés. Les tests en erreur n'entrent pas (mesures manquantes, pas des 0/5)."""
+    """Fusion au niveau du test : un test déjà présent (même test_id) est fusionné (merge_test() : remplacé, ou
+    échantillon de plus si c'est une répétition avec une autre seed), un test inédit ajouté, les autres gardés.
+    Les tests en erreur n'entrent pas (mesures manquantes, pas des 0/5)."""
     tests_by_id: dict[str, dict] = {}
-    for t in (existing or {}).get("tests", []) + incoming["tests"]:
+    for t in (existing or {}).get("tests", []):
         if not is_error_test(t):
             tests_by_id[t["test_id"]] = t
+    for t in incoming["tests"]:
+        if not is_error_test(t):
+            tests_by_id[t["test_id"]] = merge_test(tests_by_id.get(t["test_id"]), t)
     tests = list(tests_by_id.values())
     total = len(tests)
     avg_score = js_round(sum(t["score"] for t in tests) / total, 2) if total else 0
@@ -1277,6 +1328,9 @@ Exemples :
     parser.add_argument("--plan", help='Tests par modèle en JSON, ex. \'{"qwen3:8b": ["code_fizzbuzz"], "gemma4:12b": ["chat_explain"]}\' (remplace --models/--tests)')
     parser.add_argument("--seed", type=option_value(int), default=defaults["seed"],
                         help=f"Graine du tirage aléatoire des modèles testés, ou « model » = aléatoire (défaut : {shown('seed')})")
+    parser.add_argument("--repeats", type=int, default=1,
+                        help="Passer chaque test N fois, seeds --seed, --seed + 1… (mesure de la variance : le "
+                             "comparatif moyenne les passages et en donne l'écart-type ; défaut : 1)")
     parser.add_argument("--num-predict", type=int, default=defaults["num_predict"],
                         help=f"Nombre max de tokens générés par réponse (défaut : {defaults['num_predict']})")
 
@@ -1295,6 +1349,10 @@ Exemples :
         args.judge = None
 
     selected_tests = get_tests_by_ids(args.tests.split(",")) if args.tests else None
+    if args.repeats > 1:
+        if args.seed is None:
+            parser.error("--repeats demande une seed fixe (avec une seed aléatoire, les passages ne se retrouvent pas)")
+        selected_tests = expand_repeats(selected_tests or all_tests(), args.repeats, args.seed)
 
     # --plan : une liste de tests PROPRE À CHAQUE MODÈLE (relance des tests ratés d'un run, où chaque modèle
     # a raté des tests différents) — remplace --models/--tests
@@ -1302,6 +1360,8 @@ Exemples :
     if args.plan:
         raw_plan = json.loads(args.plan)
         plan = {model: get_tests_by_ids(ids) for model, ids in raw_plan.items()}
+        if args.repeats > 1:
+            plan = {model: expand_repeats(tests, args.repeats, args.seed) for model, tests in plan.items()}
         args.models = list(plan)
 
     # `ollama` : toujours là, pour le juge (et, par défaut, les modèles testés) ; `llamacpp` : llama-server, ouvert

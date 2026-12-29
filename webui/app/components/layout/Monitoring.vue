@@ -28,7 +28,7 @@
         :class="benchmarkRunning ? 'text-bc-orange animate-pulse' : ''"
       >
         {{ benchmarkRunning
-          ? `Benchmark ${benchmarkGlobalProgressPercent} %${benchmarkRunWallSec != null ? ` · ${formatClock(benchmarkRunWallSec)}` : ''}`
+          ? `Benchmark ${benchmarkGlobalProgressPercent} %${benchmarkRunWallSec != null ? ` · ${formatClock(benchmarkRunWallSec)}` : ''}${benchmarkRemainingSec != null ? ` · reste ${formatRemaining(benchmarkRemainingSec)}` : ''}`
           : 'Voir le dernier run' }}
       </button>
       <BenchmarkResultsModal v-if="showResultsModal" />
@@ -126,9 +126,10 @@ const {
   modelOrder: benchmarkModelOrder,
   globalProgressPercent: benchmarkGlobalProgressPercent,
   runWallSec: benchmarkRunWallSec,
+  remainingSec: benchmarkRemainingSec,
   showResultsModal,
 } = useBenchmarkRun()
-const { formatClock } = useBenchmarkFormat()
+const { formatClock, formatRemaining } = useBenchmarkFormat()
 
 const showLoaded = ref(false)
 

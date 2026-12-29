@@ -39,6 +39,21 @@ export function formatDuration(seconds) {
   return `${hours}h ${String(minutes).padStart(2, '0')}m`
 }
 
+// Durée ESTIMÉE, signe compris : « ≈ 12m », « ≈ 2h 10m », « < 1m » — à la minute, pour ne pas sauter chaque seconde
+export function formatRemaining(seconds) {
+  if (seconds == null) return '—'
+  if (seconds < 60) return '< 1m'
+  const minutes = Math.round(seconds / 60)
+  return `≈ ${minutes < 60 ? `${minutes}m` : formatDuration(minutes * 60)}`
+}
+
+// instant (ms) → heure locale « 23:40 », avec le jour si ce n'est pas aujourd'hui : « mer. 03:15 »
+export function formatTimeOfDay(ms) {
+  const date = new Date(ms)
+  const day = date.toDateString() === new Date().toDateString() ? {} : { weekday: 'short' }
+  return date.toLocaleTimeString('fr-FR', { ...day, hour: '2-digit', minute: '2-digit' })
+}
+
 // Profil d'alimentation enregistré avec un test (power_state() dans benchmark.py) : il change les vitesses
 // (mesuré le 23/11 : 8,1 tok/s en low-power, 10,5 en performance). Absent = test antérieur au 23/11.
 export function formatPower(power) {
@@ -145,5 +160,5 @@ function samplesTitle(test) {
 }
 
 export function useBenchmarkFormat() {
-  return { scoreColorClass, formatDuration, formatRunOptions, formatSeconds, ttftTooltip, formatLatency, formatPower, slowPower, speedTooltip, formatClock, repeated, samplesTitle }
+  return { scoreColorClass, formatDuration, formatRemaining, formatTimeOfDay, formatRunOptions, formatSeconds, ttftTooltip, formatLatency, formatPower, slowPower, speedTooltip, formatClock, repeated, samplesTitle }
 }

@@ -1,4 +1,5 @@
 import { ref, reactive, computed } from 'vue'
+import { createEstimator, remainingTime } from '~/utils/benchmarkEstimate'
 
 // État du run de benchmark en cours (ou du dernier run), partagé entre
 // BenchmarkRunner.vue (page Tests, qui le déclenche) et Monitoring.vue (barre
@@ -16,6 +17,7 @@ const showResultsModal = ref(false)
 // lancement refusé (409) parce qu'un autre run tourne : la fenêtre propose de l'arrêter
 const blockedByOtherRun = ref(false)
 let abortController = null
+const withJudge = ref(true)
 
 // Pause / reprise (voir pauseBenchmark() dans benchmark.service.ts) : `pausedRun` = run en pause à reprendre,
 // lu sur le serveur (fichier .data/paused-run.json) — il survit donc à un rechargement de page ou du PC
@@ -72,17 +74,45 @@ function modelElapsedSec(model) {
   return (results[model]?.tests ?? []).reduce((sum, t) => sum + (t.elapsed_sec ?? 0), 0)
 }
 
+// Durées de référence (comparatif), lues au lancement : elles ne changent pas pendant le run
+const comparison = ref([])
+const estimator = computed(() => createEstimator(comparison.value))
+async function loadReferences() {
+  try {
+    comparison.value = await $fetch('/api/benchmark/comparison')
+  } catch {
+    comparison.value = [] // pas d'estimation, le run n'en dépend pas
+  }
+}
+
+// Temps restant estimé { total, perModel, approx }, corrigé par la vitesse réelle du run ; null hors run ou sans référence
+const remaining = computed(() => {
+  if (!running.value || !comparison.value.length) return null
+  return remainingTime(modelOrder.value.map((model) => ({
+    model,
+    status: results[model].status,
+    ids: results[model].ids ?? [],
+    tests: results[model].tests,
+    skipped: results[model].skipped,
+    currentSec: currentTestSec(model),
+  })), estimator.value, withJudge.value)
+})
+const remainingSec = computed(() => (remaining.value ? Math.round(remaining.value.total) : null))
+// heure de fin (ms), arrondie à la minute pour que l'affichage ne saute pas à chaque seconde
+const expectedEndAt = computed(() => (remaining.value ? Math.round((now.value + remaining.value.total * 1000) / 60000) * 60000 : null))
+
 const totalElapsedSec = computed(() => {
   return modelOrder.value.reduce((sum, model) => sum + modelElapsedSec(model), 0)
 })
 
 const modelsDoneCount = computed(() => {
-  return modelOrder.value.filter((m) => results[m]?.status === 'done').length
+  return modelOrder.value.filter((m) => ['done', 'stopped'].includes(results[m]?.status)).length
 })
 
 const globalProgressPercent = computed(() => {
   // chaque modèle peut avoir son propre nombre de tests (relance des tests ratés : plan par modèle)
-  const totalPlanned = modelOrder.value.reduce((sum, m) => sum + (results[m]?.testCount ?? 0), 0)
+  // (modèle arrêté : seuls ses tests passés comptent, sinon le run ne finirait jamais à 100 %)
+  const totalPlanned = modelOrder.value.reduce((sum, m) => sum + (results[m]?.status === 'stopped' ? results[m].tests.length : results[m]?.testCount ?? 0), 0)
   if (!totalPlanned) return 0
   const completed = modelOrder.value.reduce((sum, m) => sum + (results[m]?.tests.length ?? 0), 0)
   return Math.round((completed / totalPlanned) * 100)
@@ -116,7 +146,8 @@ function handleEvent(event) {
       break
     case 'test_result':
       if (results[event.model]) {
-        results[event.model].tests.push(event)
+        // wallSec : temps réel du test, juge compris (sert à corriger l'estimation du temps restant)
+        results[event.model].tests.push({ ...event, wallSec: (Date.now() - results[event.model].testStartedAt) / 1000 })
         results[event.model].testStartedAt = Date.now()
       }
       break
@@ -124,6 +155,7 @@ function handleEvent(event) {
       if (results[event.model]) {
         Object.assign(results[event.model], {
           status: 'done',
+          stopping: null,
           endedAt: Date.now(),
           avgScore: event.avg_score,
           avgTokensPerSec: event.avg_tokens_per_sec,
@@ -131,12 +163,24 @@ function handleEvent(event) {
         })
       }
       break
+    case 'model_stopped': {
+      // arrêté seul (annulé ou mis en pause) ; note absente s'il n'avait encore rien passé
+      const entry = results[event.model]
+      if (entry) {
+        Object.assign(entry, { status: 'stopped', stopAction: event.action, stopping: null,
+          endedAt: entry.startedAt ? Date.now() : null,
+          avgScore: event.avg_score, avgTokensPerSec: event.avg_tokens_per_sec, verdict: event.verdict })
+      }
+      break
+    }
     case 'tests_skipped':
       // tests écartés par Python faute de capacité (garde-fou, la WebUI filtre déjà) : gardés pour affichage
       if (results[event.model]) results[event.model].skipped = event.test_ids
       break
     case 'error':
       errorMessage.value = event.message
+      // modèle introuvable : jamais démarré, il ne doit pas rester « en attente » (ni compter dans le temps restant)
+      if (results[event.model]?.status === 'pending') Object.assign(results[event.model], { status: 'stopped', stopAction: 'error', stopping: null })
       break
   }
 }
@@ -156,8 +200,11 @@ async function runBenchmark({ models, testIds, judgeModel, options, plan, resume
   expandedModels.value = new Set()
   modelOrder.value = [...models]
   for (const model of modelOrder.value) {
-    results[model] = { status: 'pending', testCount: plan ? plan[model].length : testIds.length, tests: [] }
+    results[model] = { status: 'pending', testCount: plan ? plan[model].length : testIds.length, tests: [],
+      ids: plan ? plan[model] : testIds }
   }
+  withJudge.value = !!(resume ? pausedRun.value?.judgeModel : judgeModel)
+  loadReferences()
   abortController = new AbortController()
   runStartedAt.value = Date.now()
   runEndedAt.value = null
@@ -206,6 +253,9 @@ async function runBenchmark({ models, testIds, judgeModel, options, plan, resume
     }
     stopTicker()
     pausing.value = false
+    for (const model of modelOrder.value) if (results[model]) results[model].stopping = null
+    // compte exact des tests restants d'un modèle mis en pause (il a pu en finir un, ou tout finir, entre-temps)
+    loadPausedRun()
   }
 }
 
@@ -218,6 +268,24 @@ async function pauseBenchmark() {
   } catch (e) {
     pausing.value = false
     errorMessage.value = e?.data?.statusMessage ?? 'Impossible de mettre le benchmark en pause'
+  }
+}
+
+// Arrête UN modèle du run, en cours ou en attente ; les autres continuent. action : « cancel » (tests restants
+// abandonnés) ou « pause » (à reprendre plus tard, comme un run en pause). `stopping` : demande envoyée, le script
+// confirme par model_stopped. Un modèle en attente est retiré tout de suite : le script ne le dira qu'à son tour.
+async function stopModel(model, action) {
+  const entry = results[model]
+  if (!running.value || !entry || entry.stopping) return
+  entry.stopping = action
+  errorMessage.value = ''
+  try {
+    const { paused } = await $fetch('/api/benchmark/stop-model', { method: 'POST', body: { model, action } })
+    if (paused) pausedRun.value = paused.remaining ? paused : null
+    if (results[model]?.status === 'pending') Object.assign(results[model], { status: 'stopped', stopAction: action, stopping: null })
+  } catch (e) {
+    if (results[model]) results[model].stopping = null
+    errorMessage.value = e?.data?.message ?? "Impossible d'arrêter ce modèle"
   }
 }
 
@@ -278,6 +346,10 @@ export function useBenchmarkRun() {
     modelElapsedSec,
     totalElapsedSec,
     runWallSec,
+    remaining,
+    remainingSec,
+    expectedEndAt,
+    stopModel,
     modelWallSec,
     currentTestSec,
     modelsDoneCount,

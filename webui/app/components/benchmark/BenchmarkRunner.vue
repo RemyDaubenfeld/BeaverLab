@@ -331,10 +331,7 @@
 
     <!-- Lancement -->
     <BenchmarkPowerWarning v-if="!running" class="mb-3" />
-    <div class="flex items-center gap-3 mb-6">
-      <p v-if="running" class="text-xs text-bc-text-secondary">
-        
-      </p>
+    <div class="flex flex-wrap items-center gap-3 mb-6">
       <button
         @click="startRun"
         :disabled="running || !Object.keys(runPlan).length || !!optionsError"
@@ -351,7 +348,20 @@
       </span>
         
       </button>
-     
+      <p v-if="running && remainingSec != null" class="text-xs text-bc-text-secondary">
+        <template v-if="remainingSec < 60">Bientôt fini</template>
+        <template v-else>
+          Reste <span class="font-mono text-bc-text-primary">{{ formatRemaining(remainingSec) }}</span> — fin vers {{ formatTimeOfDay(expectedEndAt) }}
+        </template>
+      </p>
+      <p v-else-if="!running && estimate" class="text-xs text-bc-text-secondary">
+        <span title="D'après les durées du comparatif : génération, chargement du modèle et passages du juge">
+          Durée estimée <span class="font-mono text-bc-text-primary">{{ formatRemaining(estimate.total) }}</span> — fin vers {{ formatTimeOfDay(clock + estimate.total * 1000) }}
+        </span>
+        <span v-if="estimate.approxModels.length" class="block text-bc-warning" :title="estimate.approxModels.join(', ')">
+          {{ estimate.approxModels.length }} modèle{{ estimate.approxModels.length > 1 ? 's' : '' }} jamais testé{{ estimate.approxModels.length > 1 ? 's' : '' }} : estimation grossière
+        </span>
+      </p>
     </div>
 
     <p v-if="excludedCount > 0 && !running" class="-mt-4 mb-6 text-xs text-bc-text-secondary">
@@ -364,16 +374,17 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ChevronDownIcon, InformationCircleIcon, PauseCircleIcon } from '@heroicons/vue/24/outline'
 import TestsManagerModal from './TestsManagerModal.vue'
 import BenchmarkPowerWarning from './BenchmarkPowerWarning.vue'
+import { createEstimator } from '~/utils/benchmarkEstimate'
 
 const { modelList } = useModels()
 const { categoryLabels, categoryCapability, capabilityGroupLabels, capabilityOrder, categoryIcons, defaultCategoryIcon, categoryRequiredCapabilities } = useTestCategories()
-const { running, runBenchmark, pausedRun, loadPausedRun, resumeBenchmark, discardPausedRun } = useBenchmarkRun()
+const { running, remainingSec, expectedEndAt, runBenchmark, pausedRun, loadPausedRun, resumeBenchmark, discardPausedRun } = useBenchmarkRun()
 const formatPausedAt = (iso) => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
-const { scoreColorClass } = useBenchmarkFormat()
+const { scoreColorClass, formatRemaining, formatTimeOfDay } = useBenchmarkFormat()
 
 // Notes du comparatif (leaderboard.json) par modèle : un modèle absent n'a jamais été testé.
 // Rechargées à la fin de chaque run, pour qu'un modèle qui vient d'être testé quitte le filtre.
@@ -630,6 +641,23 @@ const runPlan = computed(() => {
   }
   return plan
 })
+
+// Durée estimée du run préparé, d'après le comparatif ; null si rien n'est choisi ou sans aucune référence.
+// L'estimateur a son propre computed : cocher un test ne relit pas tout le comparatif
+const estimator = computed(() => createEstimator(comparison.value))
+const estimate = computed(() => {
+  if (!Object.keys(runPlan.value).length) return null
+  const result = estimator.value.plan(runPlan.value, judgeEnabled.value)
+  return result.total > 0 ? result : null
+})
+// heure de fin juste même si la page reste ouverte
+const clock = ref(Date.now())
+let clockTimer = null
+onMounted(() => {
+  clock.value = Date.now()
+  clockTimer = setInterval(() => { clock.value = Date.now() }, 60_000)
+})
+onUnmounted(() => clearInterval(clockTimer))
 
 // combinaisons modèle × test écartées faute de capacité (affichées sous le bouton de lancement)
 const excludedCount = computed(() =>

@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile, unlink } from 'node:fs/promises';
+import { readdir, readFile, writeFile, unlink, rename } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RESULTS_DIR } from './benchmark.service';
@@ -66,10 +66,11 @@ export async function deleteRun(id: string): Promise<void> {
 }
 
 async function readLeaderboard(): Promise<Record<string, BenchmarkRunModelResult>> {
+  let raw: string;
   try {
-    const raw = await readFile(LEADERBOARD_PATH, 'utf-8');
-    return JSON.parse(raw);
-  } catch {
+    raw = await readFile(LEADERBOARD_PATH, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     // Premier lancement après cette fonctionnalité (ou fichier supprimé à la
     // main) : reconstruit une fois depuis les runs déjà présents sur disque,
     // puis persiste le résultat pour ne plus avoir à rescanner ensuite.
@@ -77,10 +78,16 @@ async function readLeaderboard(): Promise<Record<string, BenchmarkRunModelResult
     await writeLeaderboard(rebuilt);
     return rebuilt;
   }
+  // Illisible : une erreur, surtout pas une reconstruction, qui ramènerait les modèles retirés du comparatif (vu le
+  // 29/12 : lu par la page pendant son écriture en fin de run)
+  return JSON.parse(raw);
 }
 
+// Écrit à côté puis renommé : un lecteur voit l'ancien fichier ou le nouveau, jamais un fichier à moitié écrit
 async function writeLeaderboard(leaderboard: Record<string, BenchmarkRunModelResult>): Promise<void> {
-  await writeFile(LEADERBOARD_PATH, JSON.stringify(leaderboard, null, 2) + '\n', 'utf-8');
+  const temporary = `${LEADERBOARD_PATH}.${process.pid}-${Date.now()}.tmp`;
+  await writeFile(temporary, JSON.stringify(leaderboard, null, 2) + '\n', 'utf-8');
+  await rename(temporary, LEADERBOARD_PATH);
 }
 
 const VERDICT_BY_SCORE: Record<number, string> = {

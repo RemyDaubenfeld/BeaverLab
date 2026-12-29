@@ -1,4 +1,4 @@
-import { spawn, execFile } from 'node:child_process';
+import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -111,11 +111,16 @@ const PAUSED_RUN_PATH = fileURLToPath(new URL('../../.data/paused-run.json', imp
 
 interface ActiveRun {
   runId: string
+  proc: ChildProcess
   plan: Record<string, string[]>
   options?: BenchmarkRunRequest['options']
   judgeModel: string | null
   done: Set<string> // `${modèle}\t${id du plan}` : id de test, ou « id@seed » pour une répétition
   skipped: Set<string> // `${modèle}\t${id de test}` écartés faute de capacité (toutes seeds confondues)
+  finished: Set<string> // modèles terminés ou arrêtés
+  stopped: Map<string, StopAction> // modèles arrêtés un par un (voir stopBenchmarkModel())
+  previousPaused: PausedRun | null // run déjà en pause quand celui-ci a démarré : à ne pas écraser
+  pausedWhole: boolean // tout le run est en pause : son fichier est écrit, ne plus y toucher
 }
 
 // un test du plan est fait s'il a été passé avec SA seed (« id@seed »), ou écarté faute de capacité
@@ -139,27 +144,64 @@ export function clearPausedRun(): void {
   }
 }
 
-// Note les tests restants puis arrête le script. null : aucun run suivi par ce serveur (rien à reprendre)
-export async function pauseBenchmark(): Promise<PausedRun | null> {
-  const run = activeRun;
-  if (!run) return null;
-  const plan: Record<string, string[]> = {};
-  let remaining = 0;
-  let total = 0;
-  for (const [model, ids] of Object.entries(run.plan)) {
+// Enregistre dans le fichier de pause les tests restants des modèles `models` du run. Un run déjà en pause avant
+// celui-ci est conservé en les réunissant si les réglages et le juge sont les mêmes (le fichier n'en porte qu'un jeu).
+const sameSettings = (a: Pick<PausedRun, 'options' | 'judgeModel'>, b: Pick<PausedRun, 'options' | 'judgeModel'>) =>
+  a.judgeModel === b.judgeModel
+  && (['temperature', 'num_ctx', 'num_predict', 'seed'] as const).every((k) => a.options?.[k] === b.options?.[k]);
+
+function savePaused(run: ActiveRun, models: string[]): PausedRun {
+  const previous = run.previousPaused && sameSettings(run.previousPaused, run) ? run.previousPaused : null;
+  const plan: Record<string, string[]> = { ...previous?.plan };
+  let total = previous?.total ?? 0;
+  for (const model of models) {
+    const ids = run.plan[model] ?? [];
     total += ids.length;
     const left = ids.filter((id) => !planDone(run, model, id));
-    if (left.length) plan[model] = left;
-    remaining += left.length;
+    if (left.length) plan[model] = [...new Set([...(plan[model] ?? []), ...left])];
   }
+  const remaining = Object.values(plan).reduce((n, ids) => n + ids.length, 0);
   const paused: PausedRun = { plan, options: run.options, judgeModel: run.judgeModel, paused_at: new Date().toISOString(),
     run_id: run.runId, remaining, total };
   if (remaining) {
     mkdirSync(fileURLToPath(new URL('../../.data/', import.meta.url)), { recursive: true });
     writeFileSync(PAUSED_RUN_PATH, JSON.stringify(paused, null, 2) + '\n', 'utf-8');
+  } else if (getPausedRun()?.run_id === run.runId) {
+    clearPausedRun(); // le modèle a fini pendant sa mise en pause : plus rien à reprendre
   }
+  return paused;
+}
+
+const pausedModels = (run: ActiveRun) => [...run.stopped].filter(([, action]) => action === 'pause').map(([model]) => model);
+
+// Note les tests restants puis arrête le script. null : aucun run suivi par ce serveur (rien à reprendre)
+export async function pauseBenchmark(): Promise<PausedRun | null> {
+  const run = activeRun;
+  if (!run) return null;
+  run.pausedWhole = true;
+  // sans les modèles retirés du run : la reprise ne doit pas les ramener
+  const paused = savePaused(run, Object.keys(run.plan).filter((model) => run.stopped.get(model) !== 'cancel'));
   await stopBenchmark();
   return paused;
+}
+
+// Arrête UN modèle du run, en cours ou en attente ; les autres continuent. « cancel » : ses tests restants sont
+// abandonnés ; « pause » : ils sont notés, à reprendre plus tard comme un run en pause. Dans les deux cas, les tests
+// déjà passés sont gardés. La commande part sur l'entrée standard du script (voir benchmark_tool/lib/control.py).
+export type StopAction = 'cancel' | 'pause';
+export type StopModelResult = { paused: PausedRun | null } | { refused: 'untracked' | 'unknown' | 'finished' | 'paused-other' };
+
+export function stopBenchmarkModel(model: string, action: StopAction): StopModelResult {
+  const run = activeRun;
+  if (!run || run.pausedWhole || !run.proc.stdin?.writable) return { refused: 'untracked' };
+  if (!Object.hasOwn(run.plan, model)) return { refused: 'unknown' };
+  if (run.finished.has(model) || run.stopped.has(model)) return { refused: 'finished' };
+  // un seul fichier de pause, donc un seul jeu de réglages : ne pas effacer un autre run en pause
+  if (action === 'pause' && run.previousPaused && !sameSettings(run.previousPaused, run)) return { refused: 'paused-other' };
+  run.stopped.set(model, action);
+  run.proc.stdin.write(JSON.stringify({ stop: model, action }) + '\n');
+  // noté tout de suite (le serveur peut s'arrêter), puis corrigé à l'événement model_stopped, une fois le compte exact
+  return { paused: action === 'pause' ? savePaused(run, pausedModels(run)) : null };
 }
 
 export function runBenchmarkStream(params: BenchmarkRunRequest): LogEmitter {
@@ -167,7 +209,7 @@ export function runBenchmarkStream(params: BenchmarkRunRequest): LogEmitter {
   const runId = `run_${new Date().toISOString().replace(/[:.]/g, '-')}`;
   const outputPath = join(RESULTS_DIR, `${runId}.json`);
 
-  const args = [BENCHMARK_SCRIPT, '--stream-json', '--quiet', '--output', outputPath];
+  const args = [BENCHMARK_SCRIPT, '--stream-json', '--quiet', '--control-stdin', '--output', outputPath];
 
   if (params.plan) {
     // un seul argument JSON (spawn sans shell : pas d'interprétation des caractères spéciaux)
@@ -193,8 +235,10 @@ export function runBenchmarkStream(params: BenchmarkRunRequest): LogEmitter {
   }
 
   const proc = spawn(PYTHON_BIN, args, { env: pythonEnv() });
+  proc.stdin.on('error', () => {}); // commande envoyée à un script qui vient de se terminer : sans effet
   const tracked: ActiveRun | null = params.plan
-    ? { runId, plan: params.plan, options: params.options, judgeModel: params.judgeModel, done: new Set(), skipped: new Set() }
+    ? { runId, proc, plan: params.plan, options: params.options, judgeModel: params.judgeModel, done: new Set(), skipped: new Set(),
+        finished: new Set(), stopped: new Map(), previousPaused: getPausedRun(), pausedWhole: false }
     : null;
   activeRun = tracked;
   const listeners: Array<(line: string) => void> = [];
@@ -221,6 +265,10 @@ export function runBenchmarkStream(params: BenchmarkRunRequest): LogEmitter {
       } else if (e.event === 'tests_skipped') for (const id of e.test_ids ?? []) tracked.skipped.add(`${e.model}\t${id}`);
       else if (e.event === 'error' && e.model && /introuvable/.test(e.message ?? '')) {
         for (const id of tracked.plan[e.model] ?? []) tracked.done.add(`${e.model}\t${id}`); // modèle supprimé
+        tracked.finished.add(e.model);
+      } else if (e.event === 'model_done' || e.event === 'model_stopped') {
+        tracked.finished.add(e.model);
+        if (tracked.stopped.get(e.model) === 'pause' && !tracked.pausedWhole) savePaused(tracked, pausedModels(tracked));
       }
     } catch {
       // ligne non JSON : ignorée

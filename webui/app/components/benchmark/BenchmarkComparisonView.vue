@@ -63,7 +63,7 @@
           <template v-if="repeatOptionsMismatch"><br /><span class="text-bc-warning">Réglages par défaut différents de ceux des tests déjà passés : ces tests repartiront de zéro (les passages ne se moyennent qu'à réglages égaux).</span></template>
         </p>
         <p class="mb-2 text-bc-text-secondary">
-          Estimation : durée moyenne des tests déjà passés par le modèle (même catégorie si possible), hors temps du juge.
+          Estimation d'après les tests déjà passés par le modèle (même test ou même catégorie), juge et chargement compris.
           Les tests de réflexion imposent leurs propres limites (8192 tokens, contexte 9216, {{ thinkingLimitText }} par passage).
         </p>
         <BenchmarkPowerWarning class="mb-2" />
@@ -463,6 +463,7 @@ import { TrashIcon, ListBulletIcon, MagnifyingGlassIcon, PlusCircleIcon, Chevron
 import BenchmarkModelTestsModal from './BenchmarkModelTestsModal.vue'
 import ScoreSegments from './ScoreSegments.vue'
 import BenchmarkPowerWarning from './BenchmarkPowerWarning.vue'
+import { createEstimator } from '~/utils/benchmarkEstimate'
 import { computeSuggestions, weightsText, SUGGESTION_TIE } from '~/composables/useModelSuggestions'
 
 const { scoreColorClass, formatDuration, formatRunOptions } = useBenchmarkFormat()
@@ -714,28 +715,8 @@ const completionPlan = computed(() => {
 })
 const completionCount = computed(() => Object.values(completionPlan.value).reduce((n, ids) => n + ids.length, 0))
 
-// Durée estimée d'un test manquant : moyenne des tests de la même catégorie déjà passés par ce modèle, sinon
-// moyenne de tous ses tests. Une catégorie jamais passée (ex. les tests de réflexion, passés deux fois)
-// peut donc être sous-estimée : l'ordre de grandeur compte plus que la précision.
-const completionEstimate = computed(() => {
-  const perModel = {}
-  let total = 0
-  let unknown = 0
-  const avg = (tests) => tests.reduce((s, t) => s + (t.elapsed_sec ?? 0), 0) / tests.length
-  for (const [model, ids] of Object.entries(completionPlan.value)) {
-    const tests = comparison.value.find((m) => m.model === model)?.tests ?? []
-    let sec = 0
-    for (const id of ids) {
-      const sameCategory = tests.filter((t) => t.category === testCategoryById.value[id.split('@')[0]])
-      if (sameCategory.length) sec += avg(sameCategory)
-      else if (tests.length) sec += avg(tests)
-      else unknown++
-    }
-    perModel[model] = sec
-    total += sec
-  }
-  return { perModel, total, unknown }
-})
+// Durée estimée (juge et chargement compris) : voir utils/benchmarkEstimate.js
+const completionEstimate = computed(() => createEstimator(comparison.value).plan(completionPlan.value, !!completionJudge.value))
 
 // juge par défaut (Paramétrage), s'il est installé ; sinon notation par règles seule
 const completionJudge = computed(() => {

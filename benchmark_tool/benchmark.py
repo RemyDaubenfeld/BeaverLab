@@ -24,6 +24,7 @@ from client.llamacpp_client import LlamaCppClient
 from client.openai_client import OpenAICompatClient
 from lib.config import (DEFAULT_JUDGE, DEFAULT_HOST, DEFAULT_LLAMACPP_HOST, LLAMACPP_API_KEY, DEFAULT_TEMPERATURE, DEFAULT_NUM_CTX, DEFAULT_NUM_PREDICT,
                         DEFAULT_SEED, THINKING_TIME_LIMIT_SEC)
+from lib.control import CONTROL, ModelStopped
 from lib.tests_bank import TESTS
 
 # Dossier des images de test pour la catégorie "vision" — un test y référence
@@ -1123,7 +1124,8 @@ def benchmark_model(
         tool_test = bool(expected_tool or test.get("expect_no_call") or test.get("expected_calls") or test.get("expected_chain"))
 
         if test_category(test) == "thinking":
-            entry = run_thinking_test(client, target, test)
+            with CONTROL.interruptible():
+                entry = run_thinking_test(client, target, test)
             if not entry.get("error"):
                 total_tokens += entry["tokens"]
                 total_time += entry["elapsed_sec"]
@@ -1135,11 +1137,12 @@ def benchmark_model(
             continue
 
         try:
-            if test.get("expected_chain"):
-                run = run_tool_chain(client, target, test)
-            else:
-                run = run_prompt(client, target, test["prompt"], tools=test.get("tools"), images=load_test_images(test),
-                                 system=rag_system(test) if test_category(test) in RAG_CATEGORIES else "")
+            with CONTROL.interruptible():
+                if test.get("expected_chain"):
+                    run = run_tool_chain(client, target, test)
+                else:
+                    run = run_prompt(client, target, test["prompt"], tools=test.get("tools"), images=load_test_images(test),
+                                     system=rag_system(test) if test_category(test) in RAG_CATEGORIES else "")
         except Exception as e:
             if verbose:
                 print(f"ERREUR ({e})")
@@ -1213,14 +1216,15 @@ def benchmark_model(
 
             judge_result = None
             if judge_model:
-                judge_result = score_with_judge(
-                    judge_client or client,
-                    judge_model,
-                    test["prompt"],
-                    response,
-                    checks["judge_criteria"],
-                    expected_answer=test.get("expected_answer"),
-                )
+                with CONTROL.interruptible():
+                    judge_result = score_with_judge(
+                        judge_client or client,
+                        judge_model,
+                        test["prompt"],
+                        response,
+                        checks["judge_criteria"],
+                        expected_answer=test.get("expected_answer"),
+                    )
                 final_score = round(judge_result["score"] * 0.6 + rule_score * 0.4)
             else:
                 final_score = rule_score
@@ -1402,8 +1406,11 @@ def sync_leaderboard(all_results: list[dict]) -> None:
         merged = merge_model_result(leaderboard.get(result["model"]), result)
         if merged["total_tests"]:  # que des erreurs : pas d'entrée vide
             leaderboard[result["model"]] = merged
-    with open(LEADERBOARD_PATH, "w", encoding="utf-8") as f:
+    # écrit à côté puis renommé : la WebUI peut lire le fichier à tout moment (même chose dans writeLeaderboard())
+    temporary = f"{LEADERBOARD_PATH}.{os.getpid()}.tmp"
+    with open(temporary, "w", encoding="utf-8") as f:
         f.write(json.dumps(leaderboard, ensure_ascii=False, indent=2) + "\n")
+    os.replace(temporary, LEADERBOARD_PATH)
 
 def webui_benchmark_settings() -> tuple[dict, str | None]:
     """(options de génération, juge) enregistrés dans Paramétrage → Benchmark ; ({}, None) sans fichier."""
@@ -1450,7 +1457,7 @@ def option_value(cast):
     return parse
 
 def main():
-    global OLLAMA_VERSION, RAM  # lues une fois au début du run, voir with_conditions()
+    global BACKEND, OLLAMA_VERSION, RAM  # les deux dernières lues une fois au début du run, voir with_conditions()
     parser = argparse.ArgumentParser(
         description="Benchmark automatisé de modèles Ollama",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1484,6 +1491,7 @@ Exemples :
     # fourni) sans lancer d'inférence — consommé par la WebUI, voir build_manifest().
     parser.add_argument("--manifest", action="store_true", help="Affiche le manifest JSON des tests disponibles et quitte")
     parser.add_argument("--stream-json", action="store_true", help="Émet un événement JSON par ligne au lieu de la sortie décorative (pour un process parent)")
+    parser.add_argument("--control-stdin", action="store_true", help="Lit des commandes JSON sur l'entrée standard : arrêter un modèle sans arrêter le run (voir lib/control.py)")
     parser.add_argument("--quiet", action="store_true", help="Moins de verbosité")
     # MIGRÉ : nouvel argument, absent avant. OLLAMA_BASE était une constante figée ;
     # avec OllamaClient, il devient trivial de le rendre configurable en CLI.
@@ -1593,8 +1601,28 @@ Exemples :
                 print(f"\n  ⚠  Juge '{args.judge}' introuvable — scoring par règles uniquement.\n")
             args.judge = None
 
+        def model_stopped(model: str, partial: dict | None) -> None:
+            if args.stream_json:
+                emit_json({"event": "model_stopped", "model": model, "action": CONTROL.stops.get(model), **{
+                    k: partial[k] for k in ("avg_score", "avg_tokens_per_sec", "total_tests", "verdict") if partial}})
+
+        if args.control_stdin:
+            CONTROL.listen()
+        run_seed = RUN_OPTIONS["seed"]
+
         all_results = []
         for model in args.models:
+            if model in CONTROL.stops:  # retiré pendant qu'il attendait son tour
+                model_stopped(model, None)
+                continue
+            partial = None  # résultat du modèle après son dernier test terminé
+
+            def save_progress(summary: dict) -> None:
+                # enregistré après chaque test : une pause ou une annulation ne perd que le test en cours
+                nonlocal partial
+                partial = summary
+                save_results(all_results + [summary], args.output, quiet=True)
+
             openai_client = openai_clients.get(openai_id(model))
             on_llamacpp = openai_client is None and (args.backend == "llamacpp" or model.startswith(LLAMACPP_PREFIX))
             if not on_llamacpp and llamacpp is not None:
@@ -1626,17 +1654,27 @@ Exemples :
                         emit_json({"event": "notice", "model": model, "message": message})
                     elif not args.quiet:
                         print(f"  ℹ  {message}")
-            result = benchmark_model(
-                openai_client or (llamacpp if on_llamacpp else ollama),
-                model,
-                judge_model=args.judge,
-                judge_client=ollama,
-                verbose=not args.quiet and not args.stream_json,
-                tests=plan[model] if plan else selected_tests,
-                stream_json=args.stream_json,
-                # enregistré après chaque test : une pause ou une annulation ne perd que le test en cours
-                on_progress=lambda partial: save_results(all_results + [partial], args.output, quiet=True),
-            )
+            CONTROL.current = model
+            try:
+                result = benchmark_model(
+                    openai_client or (llamacpp if on_llamacpp else ollama),
+                    model,
+                    judge_model=args.judge,
+                    judge_client=ollama,
+                    verbose=not args.quiet and not args.stream_json,
+                    tests=plan[model] if plan else selected_tests,
+                    stream_json=args.stream_json,
+                    on_progress=save_progress,
+                )
+            except ModelStopped:
+                # arrêté depuis la WebUI : ses tests terminés sont gardés, on passe au modèle suivant.
+                # benchmark_model() n'est pas allé au bout : remettre ce qu'il change le temps d'un modèle
+                RUN_OPTIONS["seed"] = run_seed
+                BACKEND = None
+                result = partial
+                model_stopped(model, partial)
+            finally:
+                CONTROL.current = None
             if result:
                 all_results.append(result)
                 # Écrit après chaque modèle plutôt qu'une seule fois à la fin :

@@ -145,5 +145,7 @@ export type BenchmarkEvent =
   | ({ event: 'model_start'; model: string; detected_types: string[]; test_count: number; judge_model: string | null })
   | ({ event: 'test_result'; model: string } & BenchmarkTestResult)
   | ({ event: 'model_done'; model: string; avg_score: number; avg_tokens_per_sec: number; total_tests: number; verdict: string })
+  // modèle arrêté seul (annulé ou mis en pause) ; note et vitesse absentes s'il n'avait passé aucun test
+  | ({ event: 'model_stopped'; model: string; action: 'cancel' | 'pause'; avg_score?: number; avg_tokens_per_sec?: number; total_tests?: number; verdict?: string })
   | ({ event: 'error'; model: string | null; message: string })
   | ({ event: 'run_done'; output_path: string })

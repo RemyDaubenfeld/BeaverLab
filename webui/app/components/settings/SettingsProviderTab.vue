@@ -85,7 +85,8 @@
           class="mb-3 flex flex-wrap items-center gap-3 rounded-bc border border-bc-warning-dark bg-bc-warning-tint px-3 py-2 text-xs text-bc-warning"
         >
           <span>models.ini a changé depuis le démarrage de {{ provider.container }} : redémarrer pour appliquer (le modèle chargé sera déchargé).</span>
-          <button type="button" @click="restartProvider" :disabled="restarting" class="px-3 py-1 text-xs rounded-bc border-2 border-bc-border-strong bg-bc-surface text-bc-text-secondary shadow-bc-hard-sm transition-transform duration-75 hover:bg-bc-surface-alt active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-50">{{ restarting ? 'Redémarrage…' : `Redémarrer ${provider.container}` }}</button>
+          <button type="button" @click="restartProvider" :disabled="restarting || tuning" class="px-3 py-1 text-xs rounded-bc border-2 border-bc-border-strong bg-bc-surface text-bc-text-secondary shadow-bc-hard-sm transition-transform duration-75 hover:bg-bc-surface-alt active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:opacity-50">{{ restarting ? 'Redémarrage…' : `Redémarrer ${provider.container}` }}</button>
+          <span v-if="tuning">Redémarrage indisponible pendant le réglage automatique.</span>
           <span v-if="restartError" class="text-bc-danger">{{ restartError }}</span>
         </div>
 
@@ -136,7 +137,19 @@
                     <button type="button" @click="savePreset(preset)" :disabled="presetSaving" class="mr-3 text-bc-green hover:underline cursor-pointer disabled:opacity-50">OK</button>
                     <button type="button" @click="editingPreset = null" class="text-bc-text-secondary hover:underline cursor-pointer">Annuler</button>
                   </template>
-                  <button v-else type="button" @click="startPresetEdit(preset)" class="text-bc-text-secondary hover:text-bc-text-primary hover:underline cursor-pointer">Modifier</button>
+                  <template v-else>
+                    <button type="button" @click="startPresetEdit(preset)" class="text-bc-text-secondary hover:text-bc-text-primary hover:underline cursor-pointer">Modifier</button>
+                    <!-- MoE seulement : n-cpu-moe n'a pas de sens pour un modèle dense. Un seul réglage à la fois -->
+                    <button
+                      v-if="preset.values['n-cpu-moe'] != null"
+                      type="button"
+                      @click="tuningPreset = preset.name"
+                      :disabled="tuning && !isTuning(preset.name)"
+                      :title="tuning && !isTuning(preset.name) ? 'Un autre réglage automatique est en cours' : 'Chercher les meilleurs n-cpu-moe et ubatch-size'"
+                      class="ml-3 hover:underline cursor-pointer disabled:text-bc-text-muted disabled:no-underline disabled:cursor-not-allowed"
+                      :class="isTuning(preset.name) ? 'text-bc-green' : 'text-bc-text-secondary hover:text-bc-text-primary'"
+                    >{{ isTuning(preset.name) ? 'Réglage en cours…' : 'Régler auto.' }}</button>
+                  </template>
                 </td>
               </tr>
             </tbody>
@@ -151,6 +164,14 @@
         Fichier de presets introuvable (renseigner le conteneur du fournisseur, monté avec --models-preset).
       </p>
     </template>
+
+    <PresetTuningModal
+      v-if="tuningPreset"
+      :provider-id="provider.id"
+      :preset="tuningPreset"
+      @close="tuningPreset = null"
+      @applied="loadProviderConfig(provider.id)"
+    />
   </section>
 </template>
 
@@ -236,6 +257,11 @@ async function savePreset(preset) {
     presetSaving.value = false
   }
 }
+
+// réglage automatique : il continue fenêtre fermée (usePresetTuning.js) ; tuningPreset = preset de la fenêtre ouverte
+const { running: tuning, isTarget } = usePresetTuning()
+const tuningPreset = ref(null)
+const isTuning = (name) => tuning.value && isTarget(provider.id, name)
 
 const restarting = ref(false)
 const restartError = ref('')

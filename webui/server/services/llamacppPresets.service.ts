@@ -411,6 +411,9 @@ const EDITABLE: Record<string, (v: string) => boolean> = {
   'n-cpu-moe': (v) => /^\d{1,3}$/.test(v),
   'n-gpu-layers': (v) => /^(\d{1,3}|auto|all)$/.test(v),
   'ctx-size': (v) => /^\d{3,7}$/.test(v) && +v >= 512,
+  'ubatch-size': (v) => /^\d{2,5}$/.test(v) && +v >= 32,
+  'batch-size': (v) => /^\d{2,5}$/.test(v) && +v >= 32,
+  parallel: (v) => /^\d{1,2}$/.test(v) && +v >= 1,
   temp: (v) => /^\d+(\.\d+)?$/.test(v) && +v <= 2,
   'top-k': (v) => /^\d{1,4}$/.test(v),
   'top-p': (v) => /^\d+(\.\d+)?$/.test(v) && +v <= 1,
@@ -419,8 +422,20 @@ const EDITABLE: Record<string, (v: string) => boolean> = {
 };
 export const EDITABLE_KEYS = Object.keys(EDITABLE);
 
-/** Change les réglages d'un preset. `changes` : clé → valeur, ou null pour retirer la clé (héritée de [*]) */
-export function updatePreset(provider: ProviderSetting, info: ContainerInfo, preset: string, changes: Record<string, string | null>): Promise<void> {
+/** Section d'un preset telle qu'écrite dans models.ini, et ses réglages effectifs ([*] compris) : réglage automatique */
+export async function readPreset(info: ContainerInfo, preset: string): Promise<{ where: PresetsLocation, common: Record<string, string>, own: Record<string, string> } | null> {
+  const where = presetsLocation(info);
+  if (!where) return null;
+  const { lines, sections } = parseIni(await readFile(where.file, 'utf-8'));
+  const section = sections.find((s) => s.name === preset && s.name !== '*');
+  if (!section) return null;
+  const common = sections.find((s) => s.name === '*');
+  return { where, common: common ? sectionValues(lines, common) : {}, own: sectionValues(lines, section) };
+}
+
+/** Change les réglages d'un preset. `changes` : clé → valeur, ou null pour retirer la clé (héritée de [*]).
+ *  `notes` : clé → commentaire de fin de ligne (résultat d'un réglage automatique), écrit par le serveur seulement. */
+export function updatePreset(provider: ProviderSetting, info: ContainerInfo, preset: string, changes: Record<string, string | null>, notes: Record<string, string> = {}): Promise<void> {
   return serialized(async () => {
     for (const [k, v] of Object.entries(changes)) {
       if (!EDITABLE[k]) throw createError({ statusCode: 400, statusMessage: `Réglage non modifiable : ${k}` });
@@ -436,6 +451,7 @@ export function updatePreset(provider: ProviderSetting, info: ContainerInfo, pre
     let end = s.end;
     for (const [key, raw] of Object.entries(changes)) {
       const value = raw === null ? null : String(raw).trim();
+      const line = `${key} = ${value}${notes[key] ? `  ; ${notes[key]}` : ''}`;
       const idx = out.slice(s.header + 1, end).findIndex((l) => !/^\s*;/.test(l) && KEY_LINE.exec(l)?.[1] === key);
       if (idx >= 0) {
         const at = s.header + 1 + idx;
@@ -443,12 +459,12 @@ export function updatePreset(provider: ProviderSetting, info: ContainerInfo, pre
         if (value === null) {
           out.splice(at, 1);
           end--;
-        } else if (current[2] !== value) {
+        } else if (current[2] !== value || notes[key]) {
           // nouvelle valeur : le commentaire de la ligne (ex. résultat d'un balayage) décrivait l'ancienne, il part
-          out[at] = `${key} = ${value}`;
+          out[at] = line;
         }
       } else if (value !== null) {
-        out.splice(end, 0, `${key} = ${value}`);
+        out.splice(end, 0, line);
         end++;
       }
     }

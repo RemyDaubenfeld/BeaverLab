@@ -1,5 +1,6 @@
 import { buildOllamaPayload, chatStream, validateChatRequest } from '../../services/chat.service';
 import { chatAdapterFor, freeProvidersGpu } from '../../services/chatProviders.service';
+import { refuseDuringTuning } from '../../services/presetTuning.service';
 import { getProvider, getSettings } from '../../services/settings.service';
 
 // Chat manuel : relaie la requête vers Ollama ou vers un fournisseur ajouté, et renvoie un flux NDJSON au
@@ -12,6 +13,8 @@ import { getProvider, getSettings } from '../../services/settings.service';
 // - {"beavercode_notice": "…"} : modèle de l'autre moteur déchargé de la carte graphique pour faire de la place.
 export default defineEventHandler(async (event) => {
   const req = validateChatRequest(await readBody(event));
+  // service en ligne : rien sur la carte graphique, le réglage automatique d'un preset n'est pas gêné
+  if (!getProvider(req.provider)?.cloud) refuseDuringTuning();
 
   // Bouton « Arrêter » : le navigateur coupe la connexion → on coupe la requête vers le moteur, qui arrête la
   // génération. Écoute de la RÉPONSE : la requête émet « close » dès la lecture de son corps (voir run.post.ts).

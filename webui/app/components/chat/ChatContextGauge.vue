@@ -22,7 +22,8 @@
 import { computed } from 'vue'
 
 const props = defineProps({
-  conversation: { type: Object, required: true },
+  messages: { type: Array, required: true }, // fil affiché : les autres branches ne sont pas envoyées au modèle
+  system: { type: String, default: '' },
   draft: { type: String, default: '' },
   numCtx: { type: Number, default: null }, // contexte effectif : réglé dans la conversation, sinon celui du modèle
 })
@@ -37,7 +38,7 @@ const fmt = (n) => n.toLocaleString('fr-FR')
 // suivi (estimée : son compte réel inclut la réflexion, qui n'est pas renvoyée dans l'historique). Puis estimation
 // de ce qui vient après (messages sans stats, message en cours de saisie). Sans échange mesuré : tout estimé.
 const used = computed(() => {
-  const msgs = props.conversation.messages.filter((m) => !m.error)
+  const msgs = props.messages.filter((m) => !m.error)
   let lastMeasured = -1
   for (let i = msgs.length - 1; i >= 0; i--) {
     if (msgs[i].role === 'assistant' && msgs[i].stats?.prompt_tokens != null) { lastMeasured = i; break }
@@ -48,7 +49,7 @@ const used = computed(() => {
     total = msgs[lastMeasured].stats.prompt_tokens + estimate(msgs[lastMeasured].content)
     rest = msgs.slice(lastMeasured + 1)
   } else {
-    total = estimate(props.conversation.system)
+    total = estimate(props.system)
     rest = msgs
   }
   // ~4 tokens d'enrobage par message (balises de rôle du template)

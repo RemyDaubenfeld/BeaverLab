@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getOllamaUrl } from './settings.service';
 import { chatOptionsError } from '#shared/chatOptions';
+import { threadOf, toTree, treeError } from '#shared/messageTree';
 
 // --- Chat manuel (page WebUI) ------------------------------------------------------------------
 //
@@ -37,6 +38,8 @@ export interface ChatOptions {
 const OLLAMA_OPTION_KEYS = ['temperature', 'num_ctx', 'num_predict', 'top_p', 'top_k', 'min_p', 'repeat_penalty', 'seed', 'stop'] as const;
 
 export interface ChatMessage {
+  id: string
+  parent: string | null // message précédent ; même parent = variantes (shared/messageTree.ts)
   role: 'user' | 'assistant'
   content: string
   thinking?: string
@@ -55,7 +58,8 @@ export interface Conversation {
   system: string
   options: ChatOptions
   think: boolean
-  messages: ChatMessage[]
+  messages: ChatMessage[] // tout l'arbre, un parent toujours avant ses enfants
+  leaf: string | null // fin du fil affiché ; null = aucun message
   created_at: string
   updated_at: string
 }
@@ -177,6 +181,9 @@ export interface ConversationSummary {
   updated_at: string
 }
 
+// Conversations d'avant l'arbre de messages (30/12) : converties à la lecture, le fichier au prochain enregistrement
+const parseConversation = (json: string): Conversation => toTree(JSON.parse(json) as Conversation);
+
 export async function listConversations(): Promise<ConversationSummary[]> {
   let files: string[];
   try {
@@ -187,8 +194,8 @@ export async function listConversations(): Promise<ConversationSummary[]> {
   const summaries: ConversationSummary[] = [];
   for (const file of files) {
     try {
-      const c: Conversation = JSON.parse(await readFile(join(CONVERSATIONS_DIR, file), 'utf-8'));
-      summaries.push({ id: c.id, title: c.title, model: c.model, provider: c.provider ?? 'ollama', message_count: c.messages.length, updated_at: c.updated_at });
+      const c = parseConversation(await readFile(join(CONVERSATIONS_DIR, file), 'utf-8'));
+      summaries.push({ id: c.id, title: c.title, model: c.model, provider: c.provider ?? 'ollama', message_count: threadOf(c.messages, c.leaf).length, updated_at: c.updated_at });
     } catch {
       // fichier illisible (écriture interrompue…) : ignoré plutôt que de casser toute la liste
     }
@@ -198,7 +205,7 @@ export async function listConversations(): Promise<ConversationSummary[]> {
 
 export async function getConversation(id: string): Promise<Conversation> {
   try {
-    return JSON.parse(await readFile(conversationPath(id), 'utf-8'));
+    return parseConversation(await readFile(conversationPath(id), 'utf-8'));
   } catch (e: any) {
     if (e?.statusCode) throw e;
     throw createError({ statusCode: 404, statusMessage: 'Conversation introuvable' });
@@ -215,6 +222,8 @@ export function validateConversation(id: string, body: unknown): Conversation {
   for (const m of b.messages as Array<Record<string, unknown>>) {
     if ((m?.role !== 'user' && m?.role !== 'assistant') || typeof m.content !== 'string') fail('Message invalide');
   }
+  const treeProblem = treeError(b.messages as unknown[], b.leaf);
+  if (treeProblem) fail(treeProblem);
   const now = new Date().toISOString();
   return {
     id,
@@ -225,6 +234,7 @@ export function validateConversation(id: string, body: unknown): Conversation {
     options: validateChatOptions(b.options),
     think: b.think !== false,
     messages: b.messages as ChatMessage[],
+    leaf: (b.leaf ?? null) as string | null,
     created_at: typeof b.created_at === 'string' ? b.created_at : now,
     updated_at: now,
   };

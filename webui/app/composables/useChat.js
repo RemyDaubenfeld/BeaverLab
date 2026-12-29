@@ -1,4 +1,5 @@
-import { ref, computed, reactive, toRaw } from 'vue'
+import { ref, computed, reactive } from 'vue'
+import { threadOf } from '#shared/messageTree'
 
 // État du chat manuel (page WebUI), au niveau du module comme useBenchmarkRun.js : une réponse en cours de
 // génération continue de s'afficher si on change de page et qu'on revient (le flux HTTP n'est pas coupé par
@@ -11,10 +12,14 @@ const conversations = ref([]) // résumés { id, title, model, message_count, up
 const conversation = ref(null) // conversation ouverte (voir newConversation)
 const streaming = ref(false)
 const errorMessage = ref('')
+// Les messages forment un arbre (shared/messageTree.ts) : `messages` les contient tous, dans l'ordre d'ajout ;
+// `thread` est le fil affiché, du début jusqu'à `conversation.leaf`. Lui seul est montré et envoyé au modèle :
+// pour « le dernier message », lire la fin de `thread`, jamais celle de `messages`.
+const thread = computed(() => (conversation.value ? threadOf(conversation.value.messages, conversation.value.leaf) : []))
 let abortController = null
 
 // Requête brute de chaque réponse générée dans cette session : { request: corps envoyé à Ollama, done: dernier
-// morceau de sa réponse }. Gardée en mémoire seulement (clé : le message), pas enregistrée avec la conversation :
+// morceau de sa réponse }. Gardée en mémoire seulement (clé : l'id du message), pas enregistrée avec la conversation :
 // le corps contient tout l'historique, l'enregistrer à chaque réponse ferait grossir le fichier au carré.
 const rawExchanges = reactive(new Map())
 
@@ -61,6 +66,7 @@ function newConversation(model = null, provider = null) {
     options: previous ? { ...DEFAULT_OPTIONS(), ...previous.options } : DEFAULT_OPTIONS(),
     think: previous?.think ?? true,
     messages: [],
+    leaf: null, // id du dernier message du fil affiché
     created_at: new Date().toISOString(),
   }
   errorMessage.value = ''
@@ -141,6 +147,13 @@ function buildStats(done, ttftSec, model) {
   }
 }
 
+// Ajoute un message à la suite du fil affiché, qui se termine alors par lui
+function appendMessage(c, message) {
+  const id = newId()
+  c.messages.push({ id, parent: c.leaf, ...message })
+  c.leaf = id
+}
+
 // `think` : true/false pour un modèle à réflexion, null sinon (paramètre non envoyé à Ollama)
 async function send(text, { think }) {
   const c = conversation.value
@@ -148,7 +161,7 @@ async function send(text, { think }) {
   if (text != null) {
     const content = text.trim()
     if (!content) return
-    c.messages.push({ role: 'user', content })
+    appendMessage(c, { role: 'user', content })
     // titre automatique tiré du premier message, sauf si la conversation a déjà été renommée
     if (c.messages.length === 1 && c.title === DEFAULT_TITLE) c.title = content.replace(/\s+/g, ' ').slice(0, 60)
   }
@@ -159,8 +172,12 @@ async function send(text, { think }) {
 async function regenerate({ think }) {
   const c = conversation.value
   if (!c || streaming.value) return
-  if (c.messages.at(-1)?.role === 'assistant') c.messages.pop()
-  if (c.messages.at(-1)?.role !== 'user') return
+  const last = thread.value.at(-1)
+  if (last?.role === 'assistant') {
+    c.messages = c.messages.filter((m) => m.id !== last.id)
+    c.leaf = last.parent
+  }
+  if (thread.value.at(-1)?.role !== 'user') return
   await generate(think)
 }
 
@@ -174,21 +191,23 @@ async function continueReply({ think }) {
 
 async function generate(think, { continuing = false } = {}) {
   const c = conversation.value
+  // figés pour toute la réponse : changer de modèle pendant la génération ne concerne que la suivante
+  const { model, provider } = c
   errorMessage.value = ''
   streaming.value = true
   // historique envoyé ; les réponses en erreur n'en font pas partie. En mode « Continuer », il se termine par
   // la réponse à prolonger (qui est aussi le message qui va recevoir la suite)
-  const history = c.messages
+  const history = thread.value
     .filter((m) => !m.error)
     .map((m) => ({ role: m.role, content: m.content }))
-  const viaProvider = c.provider !== OLLAMA
+  const viaProvider = provider !== OLLAMA
   if (!continuing) {
-    c.messages.push({
-      role: 'assistant', content: '', thinking: '', model: c.model,
-      ...(viaProvider ? { provider: c.provider, provider_name: providerName(c.provider) } : {}),
+    appendMessage(c, {
+      role: 'assistant', content: '', thinking: '', model,
+      ...(viaProvider ? { provider, provider_name: providerName(provider) } : {}),
     })
   }
-  const reply = c.messages.at(-1) // objet réactif : chaque morceau reçu met l'affichage à jour
+  const reply = thread.value.at(-1) // objet réactif : chaque morceau reçu met l'affichage à jour
   if (reply.thinking === undefined) reply.thinking = ''
   const previousStats = continuing ? reply.stats : null
   delete reply.stats
@@ -204,7 +223,7 @@ async function generate(think, { continuing = false } = {}) {
     const response = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: c.model, provider: c.provider, messages: history, system: c.system, options: c.options, think, continue: continuing }),
+      body: JSON.stringify({ model, provider, messages: history, system: c.system, options: c.options, think, continue: continuing }),
       signal: abortController.signal,
     })
     if (!response.ok || !response.body) {
@@ -245,10 +264,10 @@ async function generate(think, { continuing = false } = {}) {
         if (chunk.done) lastChunk = chunk
       }
     }
-    if (lastChunk) reply.stats = buildStats(lastChunk, ttftSec, c.model)
+    if (lastChunk) reply.stats = buildStats(lastChunk, ttftSec, model)
   } catch (e) {
     if (e.name === 'AbortError') {
-      reply.stats = { model: c.model, ttft_sec: ttftSec, total_sec: (performance.now() - startedAt) / 1000, done_reason: 'stopped' }
+      reply.stats = { model, ttft_sec: ttftSec, total_sec: (performance.now() - startedAt) / 1000, done_reason: 'stopped' }
     } else {
       reply.error = e.message ?? 'Erreur pendant la génération'
       if (previousStats) reply.stats = previousStats
@@ -257,7 +276,7 @@ async function generate(think, { continuing = false } = {}) {
     // nombre de « Continuer » appliqués à cette réponse (les stats affichées sont celles du dernier morceau)
     if (continuing && reply.stats) reply.stats.continued = (previousStats?.continued ?? 0) + 1
     if (!reply.thinking) delete reply.thinking
-    if (request) rawExchanges.set(toRaw(reply), { request, endpoint, provider: providerName(c.provider), done: lastChunk })
+    if (request) rawExchanges.set(reply.id, { request, endpoint, provider: providerName(provider), done: lastChunk })
     streaming.value = false
     abortController = null
     await saveConversation()
@@ -270,24 +289,24 @@ function stop() {
 
 // « Continuer » : la dernière réponse a du texte, et s'est arrêtée avant sa fin (bouton Arrêter ou limite atteinte)
 const canContinue = computed(() => {
-  const last = conversation.value?.messages.at(-1)
+  const last = thread.value.at(-1)
   return !streaming.value && last?.role === 'assistant' && !!last.content && !last.error
     && ['length', 'stopped'].includes(last.stats?.done_reason)
 })
 
 function rawExchange(message) {
-  return rawExchanges.get(toRaw(message)) ?? null
+  return rawExchanges.get(message.id) ?? null
 }
 
 const canRegenerate = computed(() => {
-  const msgs = conversation.value?.messages ?? []
-  return !streaming.value && msgs.length >= 2 && msgs.at(-1).role === 'assistant'
+  return !streaming.value && thread.value.at(-1)?.role === 'assistant'
 })
 
 export function useChat() {
   return {
     conversations,
     conversation,
+    thread,
     providerGroups,
     providerName,
     loadProviderModels,

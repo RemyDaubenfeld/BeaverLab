@@ -3,7 +3,7 @@
        Entrée envoie, Maj + Entrée passe à la ligne -->
   <div class="border-t border-bc-border px-4 py-3">
     <p v-if="errorMessage" class="mx-auto mb-2 max-w-3xl text-sm text-bc-danger">{{ errorMessage }}</p>
-    <ChatContextGauge class="mx-auto mb-2 max-w-3xl" :conversation="conversation" :draft="draft" :num-ctx="numCtx" />
+    <ChatContextGauge class="mx-auto mb-2 max-w-3xl" :messages="thread" :system="conversation.system" :draft="draft" :num-ctx="numCtx" />
     <div class="mx-auto flex max-w-3xl items-end gap-2">
       <textarea
         ref="input"
@@ -68,7 +68,7 @@ const props = defineProps({
   numCtx: { type: Number, default: null }, // contexte effectif, pour la jauge
 })
 
-const { conversation, streaming, errorMessage, canRegenerate, canContinue, send, regenerate, continueReply, stop } = useChat()
+const { conversation, thread, streaming, errorMessage, canRegenerate, canContinue, send, regenerate, continueReply, stop } = useChat()
 
 const draft = ref('')
 const input = ref(null)

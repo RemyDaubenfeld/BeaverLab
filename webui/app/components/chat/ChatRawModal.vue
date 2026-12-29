@@ -3,12 +3,12 @@
     <template #header>Requête brute</template>
 
     <p v-if="isOllama" class="mb-3 text-xs leading-relaxed text-bc-text-secondary">
-      Ce que BeaverCode a envoyé à Ollama (<span class="font-mono">POST /api/chat</span>) pour cette réponse, et le
+      Ce que BeaverLab a envoyé à Ollama (<span class="font-mono">POST /api/chat</span>) pour cette réponse, et le
       dernier morceau renvoyé par Ollama. Le template montre comment le modèle met en forme les messages ; Ollama ne
       renvoie pas le texte final une fois le template appliqué.
     </p>
     <p v-else class="mb-3 text-xs leading-relaxed text-bc-text-secondary">
-      Ce que BeaverCode a envoyé à {{ exchange.provider }} (<span class="font-mono">{{ exchange.endpoint }}</span>, format
+      Ce que BeaverLab a envoyé à {{ exchange.provider }} (<span class="font-mono">{{ exchange.endpoint }}</span>, format
       OpenAI) pour cette réponse, et le dernier morceau de la réponse, traduit au format d'Ollama : durées converties
       en nanosecondes, <span class="font-mono">timings</span> tel que renvoyé par llama-server.
     </p>

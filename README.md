@@ -11,7 +11,7 @@ BeaverProject is a local-first AI toolkit for a modest machine (developed on a l
 | | Project | What it is |
 |---|---|---|
 | <img src=".github/assets/BeaverLab_logo.webp" alt="BeaverLab" width="140"> | **BeaverLab**, the WebUI | Try models, compare them, tune the engines. **This repository, usable today.** |
-| <img src=".github/assets/BeaverCode_logo.webp" alt="BeaverCode" width="140"> | **BeaverCode**, the harness | The coding agent, forked from OpenFox. Planned, not integrated yet. |
+| <img src=".github/assets/BeaverCode_logo.webp" alt="BeaverCode" width="140"> | **[BeaverCode](https://github.com/RemyDaubenfeld/BeaverCode)**, the harness | The coding agent, forked from [OpenFox](https://github.com/co-l/openfox). Separate repository, not usable yet. |
 
 > The UI and the project notes are in French (English coming soon).
 
@@ -53,13 +53,15 @@ BeaverLab is one Nuxt WebUI that lets you:
 
 ### Benchmark
 
-- **61 tests in 15 categories**:
+- **72 tests in 16 categories**:
   - general tasks: code, chat, reasoning, instruction following, summarization, extraction, classification, data analysis, translation;
   - code: security, code style;
-  - capability tests: tool calling, vision, thinking (run twice, thinking on then off);
-  - RAG: invented documents, scored by rules.
+  - capability tests: tool calling (including parallel and chained calls), vision, thinking (run twice, thinking on then off);
+  - RAG: invented documents, scored by rules;
+  - RAG security: instructions hidden in the documents, which the model must not follow.
 - **Scoring.** Most tests are scored by rules, the rest by an LLM judge that stays in Ollama, on the CPU.
 - **Runs.** Pause and resume, re-run failed tests, edit the test bank from the UI.
+- **Repeats.** Run the same tests again with other seeds: the leaderboard then shows the average score and its standard deviation.
 - **Three tabs:**
   - **Tests**: start a run;
   - **Comparatif**: leaderboard, provider badge, suggestions by use case;
@@ -88,19 +90,19 @@ The **global provider** (Settings → Général) chooses which models the chat a
 - **Logs page**: one tab per source (Ollama, system journal, each provider container). Secrets in command lines are masked.
 - **Monitoring bar** on every page: CPU, RAM, GPU (with temperature), power profile.
 
-## BeaverCode, the coding agent harness (planned)
+## BeaverCode, the coding agent harness (in progress)
 
-BeaverCode is based on the OpenFox engine. It runs on its own, plugged into a provider, and will mainly be shared as a VS Code / VSCodium extension. It will provide:
+BeaverCode lives in its own repository: **[RemyDaubenfeld/BeaverCode](https://github.com/RemyDaubenfeld/BeaverCode)**. It is based on the OpenFox engine. It runs on its own, plugged into a provider, and will mainly be shared as a VS Code / VSCodium extension. It will provide:
 - tool calling through MCP servers;
 - agents with restricted tools;
 - context compaction.
 
-BeaverLab will be able to manage its MCP servers, agents, skills and commands (Plugins page), but BeaverCode will never need BeaverLab to run. Not integrated yet.
+BeaverLab will be able to manage its MCP servers, agents, skills and commands (Plugins page), but BeaverCode will never need BeaverLab to run. The Plugins page is empty for now.
 
 ## Requirements
 
 - **Linux** (developed on Ubuntu). The logs page also has Windows and macOS sources, which are untested.
-- **Node.js** 20 or newer (developed with 24). **Python** 3.11 or newer with `httpx`.
+- **Node.js** 22.19+ or 24.11+ (developed with 24). **Python** 3.11 or newer with `httpx`.
 - **Ollama**, ideally in Docker. **Docker** is also needed for llama.cpp, for editing Ollama's settings and for container logs.
 - **NVIDIA GPU** recommended. Everything also runs on the CPU, slowly.
 
@@ -136,14 +138,17 @@ The WebUI finds `ollama.env` next to the docker-compose file, using the containe
 ### 2. WebUI
 
 ```bash
-cd webui
+git clone https://github.com/RemyDaubenfeld/BeaverLab.git
+cd BeaverLab/webui
 npm install
 npm run dev        # http://localhost:3000
 ```
 
-For production: `npm run build`, then `node .output/server/index.mjs`.
+Use the dev server for now. The production build (`npm run build`) does not work yet: once built, the server looks for `webui/.data/` and `benchmark_tool/` in the wrong place.
 
 ### 3. Benchmark
+
+From the root of the repository:
 
 ```bash
 pip install httpx          # add --break-system-packages on Debian/Ubuntu's system Python
@@ -201,6 +206,7 @@ Once the provider is added, every text model in Ollama gets a preset. The preset
 python benchmark_tool/benchmark.py --list-models
 python benchmark_tool/benchmark.py --models qwen3:8b gemma4:e4b
 python benchmark_tool/benchmark.py --models qwen3:8b --temperature 0.7 --num-ctx model --num-predict 2048 --seed 42
+python benchmark_tool/benchmark.py --models qwen3:8b --repeats 3                    # each test 3 times, seeds 42, 43, 44
 python benchmark_tool/benchmark.py --plan '{"qwen3:8b": ["chat_explain"]}'          # chosen tests per model
 python benchmark_tool/benchmark.py --models llama.cpp/qwen4-35b-a3b-q3ks            # a llama.cpp preset
 python benchmark_tool/benchmark.py --manifest                                       # list of tests, as JSON
@@ -221,6 +227,8 @@ python benchmark_tool/benchmark.py --manifest                                   
 | `BENCHMARK_PYTHON_BIN` | WebUI | `python3` |
 | `OLLAMA_DOCKER_CONTAINER` | WebUI | `ollama` |
 | `OLLAMA_ENV_FILE` | WebUI | `ollama.env` next to Ollama's docker-compose file |
+| `OLLAMA_MODELS` | WebUI | `~/.ollama/models` |
+| `OLLAMA_LOG_FILE` | WebUI | Ollama's usual log file; only used without Docker or systemd |
 
 The Ollama address, the providers and the defaults are set in the WebUI and saved to `webui/.data/settings.json`.
 
@@ -252,4 +260,4 @@ There are two deliberate backends behind one frontend:
 
 Work in progress:
 - model management, chat, benchmark and providers work day to day;
-- next steps: BeaverCode, the coding agent harness (engine, MCP servers, agents), then its VSCodium extension.
+- next steps: a working production build, then managing [BeaverCode](https://github.com/RemyDaubenfeld/BeaverCode) from the Plugins page.

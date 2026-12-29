@@ -15,7 +15,7 @@
     <!-- Conversation ouverte : en-tête, fil des messages, saisie (components/chat/ ; état dans useChat.js) -->
     <section v-if="conversation" class="flex min-w-0 flex-1 flex-col rounded-bc border-2 border-bc-border-strong bg-bc-surface shadow-bc-hard">
       <ChatHeader v-model:show-settings="showSettings" />
-      <ChatThread @raw="(message) => { rawMessage = message }" />
+      <ChatThread :think-param="thinkParam" :settings-error="settingsError" @raw="(message) => { rawMessage = message }" />
       <ChatComposer :think-param="thinkParam" :settings-error="settingsError" :num-ctx="effectiveContext" />
     </section>
 

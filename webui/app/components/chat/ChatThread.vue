@@ -13,6 +13,12 @@
         :message="message"
         :live="streaming && i === thread.length - 1"
         :has-raw="!!rawExchange(message)"
+        :variants="variantsByParent.get(message.parent)"
+        :locked="streaming"
+        :regenerate-error="settingsError"
+        :data-message="message.id"
+        @regenerate="regenerateReply(message.id)"
+        @select-variant="showVariant"
         @raw="emit('raw', message)"
       />
     </div>
@@ -25,7 +31,12 @@ import { ChatBubbleLeftRightIcon } from '@heroicons/vue/24/outline'
 
 const emit = defineEmits(['raw']) // réponse dont on veut voir la requête brute
 
-const { conversation, thread, streaming, rawExchange } = useChat()
+const props = defineProps({
+  thinkParam: { type: Boolean, default: null }, // réflexion : true/false pour un modèle qui sait réfléchir, null sinon
+  settingsError: { type: String, default: '' }, // réglage invalide dans le panneau : « régénérer » bloqué
+})
+
+const { conversation, thread, streaming, rawExchange, regenerate, selectVariant } = useChat()
 const scroller = ref(null)
 
 // --- Défilement : suit la réponse en cours tant que l'utilisateur est en bas du fil ; s'il remonte lire
@@ -47,6 +58,31 @@ watch(lastMessage, () => {
   if (thread.value.at(-1)?.role === 'user') stickToBottom = true
   nextTick(scrollToBottom)
 })
+// --- Variantes : messages de même parent, dans l'ordre d'ajout
+const variantsByParent = computed(() => Map.groupBy(conversation.value?.messages ?? [], (m) => m.parent))
+
+function regenerateReply(id) {
+  stickToBottom = true // la nouvelle réponse devient la fin du fil
+  regenerate({ think: props.thinkParam, id })
+}
+
+// Change de variante sans sauter en bas : les boutons ‹ › restent sous la souris, même si les deux réponses n'ont
+// pas la même longueur, et gardent le focus du clavier (le message affiché est un autre composant)
+async function showVariant(id, side) {
+  const buttonOf = (messageId) => {
+    const message = scroller.value?.querySelector(`[data-message="${messageId}"]`)
+    return message?.querySelector(`[data-variant="${side}"]:not(:disabled)`) ?? message?.querySelector('[data-variant]:not(:disabled)')
+  }
+  const before = document.activeElement?.closest('[data-variant]')?.getBoundingClientRect().top
+  stickToBottom = false
+  selectVariant(id)
+  await nextTick()
+  const button = buttonOf(id)
+  if (!button) return
+  button.focus({ preventScroll: true })
+  if (before !== undefined) scroller.value.scrollTop += button.getBoundingClientRect().top - before
+}
+
 watch(() => conversation.value?.id, () => {
   stickToBottom = true
   nextTick(scrollToBottom)

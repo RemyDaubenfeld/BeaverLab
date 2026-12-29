@@ -1,4 +1,3 @@
-# Cache Python, à tous les niveaux (/__pycache__ ne couvrait que la racine)
 __pycache__/
 *.pyc
 /.claude
@@ -6,9 +5,6 @@ __pycache__/
 /plus-tard
 /docker/
 
-# Résultats de benchmark : données locales, propres à cette machine
+# Résultats de benchmark : données locales, propres à ma machine
 /benchmark_tool/results/
 /benchmark_tool/leaderboard*.json
-
-# Liens vers les docker-compose de la stack (IA_local : Ollama, llama.cpp, Strata… et .env avec les clés) : hors du dépôt
-/IA_local

@@ -1,5 +1,5 @@
 import { ref, computed, reactive } from 'vue'
-import { threadOf } from '#shared/messageTree'
+import { latestLeaf, threadOf } from '#shared/messageTree'
 
 // État du chat manuel (page WebUI), au niveau du module comme useBenchmarkRun.js : une réponse en cours de
 // génération continue de s'afficher si on change de page et qu'on revient (le flux HTTP n'est pas coupé par
@@ -40,6 +40,13 @@ async function loadProviderModels() {
 function providerName(id) {
   if (!id || id === OLLAMA) return 'Ollama'
   return providerGroups.value.find((g) => g.provider === id)?.provider_name ?? id
+}
+
+// Moteur d'un fournisseur : 'ollama', 'llamacpp', 'openai' ou 'cloud' (service en ligne)
+function engineOf(id) {
+  if (id === OLLAMA) return OLLAMA
+  const group = providerGroups.value.find((g) => g.provider === id)
+  return group?.cloud ? 'cloud' : group?.type ?? 'llamacpp'
 }
 
 const DEFAULT_TITLE = 'Nouvelle conversation'
@@ -119,7 +126,18 @@ async function renameConversation(id, title) {
   }
 }
 
-async function saveConversation() {
+// Une écriture à la fois : deux écritures croisées du même fichier pourraient s'écraser
+let writes = Promise.resolve()
+function queueWrite(write) {
+  writes = writes.then(write)
+  return writes
+}
+
+function saveConversation() {
+  return queueWrite(writeConversation)
+}
+
+async function writeConversation() {
   const c = conversation.value
   if (!c?.messages.length) return // conversation vide : rien à garder
   try {
@@ -168,17 +186,31 @@ async function send(text, { think }) {
   await generate(think)
 }
 
-// Régénère la dernière réponse (même historique, éventuellement un autre modèle ou d'autres réglages)
-async function regenerate({ think }) {
+// Régénère une réponse du fil (la dernière si `id` est absent), avec le modèle et les réglages actuels : nouvelle
+// variante, de même parent. L'ancienne et sa suite restent dans l'arbre. Seule une réponse en erreur, sans texte ni
+// suite, est remplacée : elle n'a rien à comparer.
+async function regenerate({ think, id = null }) {
+  const c = conversation.value
+  if (!c || streaming.value || !c.model) return
+  const reply = id ? thread.value.find((m) => m.id === id) : thread.value.at(-1)
+  if (reply?.role !== 'assistant') return
+  c.leaf = reply.parent
+  if (reply.error && !reply.content && !c.messages.some((m) => m.parent === reply.id)) {
+    c.messages = c.messages.filter((m) => m.id !== reply.id)
+  }
+  await generate(think)
+}
+
+// Affiche une autre variante d'un message : le fil passe par elle, puis descend par les messages les plus récents.
+// Seule la fin du fil est enregistrée, sans faire remonter la conversation dans la liste.
+async function selectVariant(id) {
   const c = conversation.value
   if (!c || streaming.value) return
-  const last = thread.value.at(-1)
-  if (last?.role === 'assistant') {
-    c.messages = c.messages.filter((m) => m.id !== last.id)
-    c.leaf = last.parent
-  }
-  if (thread.value.at(-1)?.role !== 'user') return
-  await generate(think)
+  const leaf = latestLeaf(c.messages, id)
+  c.leaf = leaf
+  await queueWrite(() => $fetch(`/api/chat/conversations/${c.id}`, { method: 'PATCH', body: { leaf } }).catch(() => {
+    // pas enregistré : on rouvrira sur l'autre variante, rien n'est perdu
+  }))
 }
 
 // « Continuer » : prolonge la dernière réponse, arrêtée ou coupée par la limite. Ollama reprend là où le texte
@@ -205,6 +237,8 @@ async function generate(think, { continuing = false } = {}) {
     appendMessage(c, {
       role: 'assistant', content: '', thinking: '', model,
       ...(viaProvider ? { provider, provider_name: providerName(provider) } : {}),
+      // ce qui a produit cette réponse : sans ça, deux variantes ne se comparent pas
+      settings: replySettings({ options: c.options, think, system: c.system }, engineOf(provider)),
     })
   }
   const reply = thread.value.at(-1) // objet réactif : chaque morceau reçu met l'affichage à jour
@@ -322,6 +356,7 @@ export function useChat() {
     renameConversation,
     send,
     regenerate,
+    selectVariant,
     continueReply,
     stop,
   }

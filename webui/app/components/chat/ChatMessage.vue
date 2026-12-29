@@ -51,6 +51,25 @@
 
     <div v-if="!live" class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-bc-text-secondary">
       <span v-for="part in statParts" :key="part.label" :title="part.title">{{ part.label }}</span>
+      <span v-if="message.settings" :title="describeReplySettings(message.settings)" class="cursor-help underline decoration-bc-text-muted decoration-dotted underline-offset-2">réglages</span>
+      <ChatVariantSwitcher
+        v-if="variants.length > 1"
+        :variants="variants"
+        :current-id="message.id"
+        :disabled="locked"
+        @select="(id, side) => emit('select-variant', id, side)"
+      />
+      <button
+        v-if="!locked"
+        type="button"
+        @click="emit('regenerate')"
+        :disabled="!!regenerateError"
+        class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center gap-1 rounded-md hover:text-bc-text-primary cursor-pointer transition-opacity disabled:cursor-not-allowed disabled:text-bc-text-muted"
+        :title="regenerateError || 'Demander une autre réponse avec le modèle et les réglages actuels (celle-ci est gardée)'"
+      >
+        <ArrowPathIcon class="w-3.5 h-3.5" />
+        régénérer
+      </button>
       <button
         v-if="message.content"
         type="button"
@@ -77,14 +96,17 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { LightBulbIcon, ChevronDownIcon, ClipboardDocumentIcon, CodeBracketIcon, ArrowsRightLeftIcon } from '@heroicons/vue/24/outline'
+import { LightBulbIcon, ChevronDownIcon, ClipboardDocumentIcon, CodeBracketIcon, ArrowPathIcon, ArrowsRightLeftIcon } from '@heroicons/vue/24/outline'
 
 const props = defineProps({
   message: { type: Object, required: true },
   live: { type: Boolean, default: false }, // réponse en cours de génération
+  variants: { type: Array, default: () => [] }, // messages de même parent, celui-ci compris
+  locked: { type: Boolean, default: false }, // une réponse est en cours : ni régénérer, ni changer de variante
+  regenerateError: { type: String, default: '' }, // pourquoi « régénérer » est bloqué
   hasRaw: { type: Boolean, default: false }, // requête brute disponible (réponses générées dans cette session)
 })
-const emit = defineEmits(['raw'])
+const emit = defineEmits(['raw', 'regenerate', 'select-variant'])
 
 const html = computed(() => renderMarkdown(props.message.content))
 

@@ -31,7 +31,7 @@
         type="button"
         @click="regenerate({ think: thinkParam })"
         :disabled="!!settingsError"
-        title="Régénérer la dernière réponse (avec le modèle et les réglages actuels)"
+        title="Régénérer la dernière réponse avec le modèle et les réglages actuels (l'ancienne est gardée)"
         class="flex h-10 w-10 shrink-0 items-center justify-center rounded-bc border-2 border-bc-border-strong bg-bc-surface text-bc-orange-light shadow-bc-hard-sm transition-transform duration-75 hover:bg-bc-surface-alt active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:border-bc-border disabled:bg-bc-surface-alt disabled:text-bc-text-muted disabled:shadow-none disabled:cursor-not-allowed cursor-pointer"
       >
         <ArrowPathIcon class="h-4 w-4" />

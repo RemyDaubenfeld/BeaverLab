@@ -47,6 +47,7 @@ export interface ChatMessage {
   provider?: string // fournisseur de ce modèle (absent = Ollama)
   provider_name?: string // son nom au moment de la réponse, pour l'affichage
   stats?: Record<string, number | string | null>
+  settings?: { options: Partial<ChatOptions>; think: boolean | null; system: string } // réglages de cette réponse (30/12)
   error?: string
 }
 
@@ -252,6 +253,15 @@ export async function renameConversation(id: string, title: unknown): Promise<st
   conversation.title = (title as string).trim().replace(/\s+/g, ' ').slice(0, 200);
   await saveConversation(conversation);
   return conversation.title;
+}
+
+// Changement de variante : seule la fin du fil affiché change (updated_at inchangé, comme un renommage)
+export async function setConversationLeaf(id: string, leaf: unknown): Promise<string> {
+  const conversation = await getConversation(id);
+  if (!conversation.messages.some((m) => m.id === leaf)) fail('Fin du fil inconnue');
+  conversation.leaf = leaf as string;
+  await saveConversation(conversation);
+  return conversation.leaf;
 }
 
 export async function deleteConversation(id: string): Promise<void> {

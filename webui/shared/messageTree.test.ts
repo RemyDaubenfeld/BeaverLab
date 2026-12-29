@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { latestLeaf, threadOf, toTree, treeError, variantsOf } from './messageTree.ts'
+import { latestLeaf, threadOf, toTree, treeError, variantsOf, withoutBranch } from './messageTree.ts'
 
 const m = (id: string, parent: string | null, role: 'user' | 'assistant') => ({ id, parent, role })
 // l'arbre du document de conception
@@ -31,6 +31,13 @@ test('bout du fil', () => {
   assert.equal(latestLeaf(tree, 'R1'), 'R2b')
   assert.equal(latestLeaf(tree, 'Q1'), 'R3')
   assert.equal(latestLeaf(tree, 'R4'), 'R4')
+})
+test('suppression d\'une branche', () => {
+  assert.equal(ids(withoutBranch(tree, 'R1')), 'Q1 R1b Q3 R3 Q1b R4') // R1 et ses deux suites
+  assert.equal(ids(withoutBranch(tree, 'Q1')), 'Q1b R4')
+  assert.equal(withoutBranch(tree, 'R2').length, tree.length - 1)
+  assert.equal(withoutBranch(tree, 'inconnu').length, tree.length)
+  assert.equal(treeError(withoutBranch(tree, 'R1'), 'R3'), '')
 })
 test('conversion', () => {
   const old = { title: 't', messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }] }

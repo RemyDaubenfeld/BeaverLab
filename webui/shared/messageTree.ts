@@ -42,6 +42,16 @@ export function latestLeaf(messages: TreeMessage[], id: string): string {
   return leaf;
 }
 
+/** Les messages sans `id` ni tout ce qui le suit, dans toutes ses branches. */
+export function withoutBranch<T extends TreeMessage>(messages: T[], id: string): T[] {
+  const removed = new Set([id]);
+  // un parent est toujours avant ses enfants : une seule lecture suffit
+  return messages.filter((m) => {
+    if (m.parent !== null && removed.has(m.parent)) removed.add(m.id);
+    return !removed.has(m.id);
+  });
+}
+
 /** Conversation d'avant l'arbre (simple liste) : chaque message prend le précédent comme parent.
  *  Déjà un arbre : rendue telle quelle. Ne modifie pas l'objet reçu. */
 export function toTree<C extends { messages: any[]; leaf?: string | null }>(conversation: C): C & { leaf: string | null } {

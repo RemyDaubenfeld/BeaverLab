@@ -26,10 +26,12 @@
       </button>
       <ChatVariantSwitcher
         v-if="variants.length > 1"
+        align-end
         :variants="variants"
         :current-id="message.id"
         :disabled="locked"
         @select="(id, side) => emit('select-variant', id, side)"
+        @delete="emit('delete-variant')"
       />
     </div>
   </div>
@@ -77,6 +79,8 @@
       {{ cutWarning }}
     </p>
 
+    <p v-if="identicalTo" class="mt-2 text-xs text-bc-text-secondary">{{ identicalTo }}</p>
+
     <div v-if="!live" class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-bc-text-secondary">
       <span v-for="part in statParts" :key="part.label" :title="part.title">{{ part.label }}</span>
       <span v-if="message.settings" :title="describeReplySettings(message.settings)" class="cursor-help underline decoration-bc-text-muted decoration-dotted underline-offset-2">réglages</span>
@@ -86,6 +90,7 @@
         :current-id="message.id"
         :disabled="locked"
         @select="(id, side) => emit('select-variant', id, side)"
+        @delete="emit('delete-variant')"
       />
       <button
         v-if="!locked"
@@ -134,7 +139,7 @@ const props = defineProps({
   sendError: { type: String, default: '' }, // pourquoi « régénérer » et « modifier » sont bloqués
   hasRaw: { type: Boolean, default: false }, // requête brute disponible (réponses générées dans cette session)
 })
-const emit = defineEmits(['raw', 'regenerate', 'edit', 'select-variant']) // edit : (nouveau texte)
+const emit = defineEmits(['raw', 'regenerate', 'edit', 'select-variant', 'delete-variant']) // edit : (nouveau texte)
 
 // --- Modification d'un message envoyé : le focus revient sur « modifier » après une annulation
 const editing = ref(false)
@@ -191,6 +196,18 @@ const cutWarning = computed(() => {
       : 'Aucune réponse : la limite « Tokens max » (ou le contexte) a été atteinte pendant la réflexion. Monte « Tokens max » ou coupe la réflexion, puis régénère.'
   }
   return ''
+})
+
+// Même texte qu'une variante plus ancienne : dit pourquoi, pour que ça ne passe pas pour un bug
+const identicalTo = computed(() => {
+  const { message, variants, live } = props
+  if (live || !message.content || message.error) return ''
+  const n = variants.findIndex((v) => v.content === message.content)
+  if (n === -1 || variants[n].id === message.id) return ''
+  const { seed, temperature } = message.settings?.options ?? {}
+  const why = seed != null ? ' : la seed est fixe, change-la pour obtenir un autre texte'
+    : temperature === 0 ? ' : à température 0, le modèle choisit toujours le même texte' : ''
+  return `Identique à la variante ${n + 1}${why}.`
 })
 
 // --- Copier (réponse entière, ou un bloc de code via son bouton « Copier »)

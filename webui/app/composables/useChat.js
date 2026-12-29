@@ -1,5 +1,5 @@
 import { ref, computed, reactive } from 'vue'
-import { latestLeaf, threadOf } from '#shared/messageTree'
+import { latestLeaf, threadOf, variantsOf, withoutBranch } from '#shared/messageTree'
 
 // État du chat manuel (page WebUI), au niveau du module comme useBenchmarkRun.js : une réponse en cours de
 // génération continue de s'afficher si on change de page et qu'on revient (le flux HTTP n'est pas coupé par
@@ -233,6 +233,30 @@ async function continueReply({ think }) {
   await generate(think === null ? null : false, { continuing: true })
 }
 
+// Supprime une variante et tout ce qui la suit, puis affiche sa voisine (la précédente, sinon la suivante).
+// Jamais la dernière qui reste : ce serait couper le fil. Rend l'id de la variante affichée, null si rien n'est fait.
+function deleteVariant(id) {
+  const c = conversation.value
+  if (!c || streaming.value) return null
+  const variants = variantsOf(c.messages, id)
+  const index = variants.findIndex((m) => m.id === id)
+  const neighbor = variants[index - 1] ?? variants[index + 1]
+  if (!neighbor) return null
+  const kept = withoutBranch(c.messages, id)
+  const keptIds = new Set(kept.map((m) => m.id))
+  for (const m of c.messages) if (!keptIds.has(m.id)) rawExchanges.delete(m.id)
+  c.messages = kept
+  c.leaf = latestLeaf(kept, neighbor.id)
+  saveConversation()
+  return neighbor.id
+}
+
+/** Nombre de messages qui suivent `id`, dans toutes ses branches. */
+function followersCount(id) {
+  const { messages } = conversation.value
+  return messages.length - withoutBranch(messages, id).length - 1
+}
+
 async function generate(think, { continuing = false } = {}) {
   const c = conversation.value
   // figés pour toute la réponse : changer de modèle pendant la génération ne concerne que la suivante
@@ -370,6 +394,8 @@ export function useChat() {
     regenerate,
     editMessage,
     selectVariant,
+    deleteVariant,
+    followersCount,
     continueReply,
     stop,
   }

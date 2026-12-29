@@ -20,6 +20,7 @@
         @regenerate="regenerate({ think: thinkParam, id: message.id })"
         @edit="(text) => editMessage(message.id, text, { think: thinkParam })"
         @select-variant="showVariant"
+        @delete-variant="removeVariant(message.id)"
         @raw="emit('raw', message)"
       />
     </div>
@@ -37,7 +38,7 @@ const props = defineProps({
   settingsError: { type: String, default: '' }, // réglage invalide dans le panneau : « régénérer » et « modifier » bloqués
 })
 
-const { conversation, thread, streaming, rawExchange, regenerate, editMessage, selectVariant } = useChat()
+const { conversation, thread, streaming, rawExchange, regenerate, editMessage, selectVariant, deleteVariant } = useChat()
 const sendError = computed(() => props.settingsError || (conversation.value?.model ? '' : 'Choisis d\'abord un modèle'))
 const scroller = ref(null)
 
@@ -80,6 +81,17 @@ async function showVariant(id, side) {
   if (!button) return
   button.focus({ preventScroll: true })
   if (before !== undefined) scroller.value.scrollTop += button.getBoundingClientRect().top - before
+}
+
+// Supprime une variante : sa voisine prend sa place, sans sauter en bas du fil, et reçoit le focus du clavier
+async function removeVariant(id) {
+  stickToBottom = false
+  const shown = deleteVariant(id)
+  if (!shown) return
+  await nextTick()
+  const message = scroller.value?.querySelector(`[data-message="${shown}"]`)
+  const button = message?.querySelector('[data-variant]:not(:disabled)') ?? message?.querySelector('button:not(:disabled)')
+  button?.focus({ preventScroll: true })
 }
 
 watch(() => conversation.value?.id, () => {

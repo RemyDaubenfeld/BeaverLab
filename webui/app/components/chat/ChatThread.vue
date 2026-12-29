@@ -15,9 +15,10 @@
         :has-raw="!!rawExchange(message)"
         :variants="variantsByParent.get(message.parent)"
         :locked="streaming"
-        :regenerate-error="settingsError"
+        :send-error="sendError"
         :data-message="message.id"
-        @regenerate="regenerateReply(message.id)"
+        @regenerate="regenerate({ think: thinkParam, id: message.id })"
+        @edit="(text) => editMessage(message.id, text, { think: thinkParam })"
         @select-variant="showVariant"
         @raw="emit('raw', message)"
       />
@@ -33,14 +34,15 @@ const emit = defineEmits(['raw']) // réponse dont on veut voir la requête brut
 
 const props = defineProps({
   thinkParam: { type: Boolean, default: null }, // réflexion : true/false pour un modèle qui sait réfléchir, null sinon
-  settingsError: { type: String, default: '' }, // réglage invalide dans le panneau : « régénérer » bloqué
+  settingsError: { type: String, default: '' }, // réglage invalide dans le panneau : « régénérer » et « modifier » bloqués
 })
 
-const { conversation, thread, streaming, rawExchange, regenerate, selectVariant } = useChat()
+const { conversation, thread, streaming, rawExchange, regenerate, editMessage, selectVariant } = useChat()
+const sendError = computed(() => props.settingsError || (conversation.value?.model ? '' : 'Choisis d\'abord un modèle'))
 const scroller = ref(null)
 
 // --- Défilement : suit la réponse en cours tant que l'utilisateur est en bas du fil ; s'il remonte lire
-// plus haut, on ne le ramène pas de force. Un message envoyé ramène en bas.
+// plus haut, on ne le ramène pas de force. Une nouvelle génération ramène en bas.
 let stickToBottom = true
 function onScroll() {
   const el = scroller.value
@@ -55,16 +57,13 @@ const lastMessage = computed(() => {
   return m ? `${thread.value.length}:${m.content.length}:${m.thinking?.length ?? 0}` : ''
 })
 watch(lastMessage, () => {
-  if (thread.value.at(-1)?.role === 'user') stickToBottom = true
   nextTick(scrollToBottom)
 })
+watch(streaming, (now) => {
+  if (now) stickToBottom = true
+}, { flush: 'sync' }) // avant le premier défilement
 // --- Variantes : messages de même parent, dans l'ordre d'ajout
 const variantsByParent = computed(() => Map.groupBy(conversation.value?.messages ?? [], (m) => m.parent))
-
-function regenerateReply(id) {
-  stickToBottom = true // la nouvelle réponse devient la fin du fil
-  regenerate({ think: props.thinkParam, id })
-}
 
 // Change de variante sans sauter en bas : les boutons ‹ › restent sous la souris, même si les deux réponses n'ont
 // pas la même longueur, et gardent le focus du clavier (le message affiché est un autre composant)

@@ -1,8 +1,36 @@
 <template>
-  <!-- Message de l'utilisateur : texte brut, aligné à droite -->
-  <div v-if="message.role === 'user'" class="flex justify-end">
-    <div class="max-w-[80%] whitespace-pre-wrap break-words rounded-bc border-2 border-bc-border-strong bg-bc-orange-tint px-3.5 py-2.5 text-sm text-bc-text-primary shadow-bc-hard-sm">
+  <!-- Message de l'utilisateur : texte brut, aligné à droite ; « modifier » ouvre un champ à la place de la bulle -->
+  <div v-if="message.role === 'user'" class="group flex flex-col items-end gap-1">
+    <ChatMessageEditor
+      v-if="editing"
+      :content="message.content"
+      :locked="locked"
+      :send-error="sendError"
+      @cancel="closeEditor"
+      @submit="(text) => emit('edit', text)"
+    />
+    <div v-else class="max-w-[80%] whitespace-pre-wrap break-words rounded-bc border-2 border-bc-border-strong bg-bc-orange-tint px-3.5 py-2.5 text-sm text-bc-text-primary shadow-bc-hard-sm">
       {{ message.content }}
+    </div>
+    <div v-if="!editing" class="flex min-h-6 items-center gap-x-3 font-mono text-[11px] text-bc-text-secondary">
+      <button
+        v-if="!locked"
+        ref="editButton"
+        type="button"
+        @click="editing = true"
+        class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center gap-1 rounded-md hover:text-bc-text-primary cursor-pointer transition-opacity"
+        title="Modifier ce message et relancer (l'original et sa suite sont gardés)"
+      >
+        <PencilSquareIcon class="w-3.5 h-3.5" />
+        modifier
+      </button>
+      <ChatVariantSwitcher
+        v-if="variants.length > 1"
+        :variants="variants"
+        :current-id="message.id"
+        :disabled="locked"
+        @select="(id, side) => emit('select-variant', id, side)"
+      />
     </div>
   </div>
 
@@ -63,9 +91,9 @@
         v-if="!locked"
         type="button"
         @click="emit('regenerate')"
-        :disabled="!!regenerateError"
+        :disabled="!!sendError"
         class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center gap-1 rounded-md hover:text-bc-text-primary cursor-pointer transition-opacity disabled:cursor-not-allowed disabled:text-bc-text-muted"
-        :title="regenerateError || 'Demander une autre réponse avec le modèle et les réglages actuels (celle-ci est gardée)'"
+        :title="sendError || 'Demander une autre réponse avec le modèle et les réglages actuels (celle-ci est gardée)'"
       >
         <ArrowPathIcon class="w-3.5 h-3.5" />
         régénérer
@@ -95,18 +123,27 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
-import { LightBulbIcon, ChevronDownIcon, ClipboardDocumentIcon, CodeBracketIcon, ArrowPathIcon, ArrowsRightLeftIcon } from '@heroicons/vue/24/outline'
+import { ref, computed, watch, nextTick } from 'vue'
+import { LightBulbIcon, ChevronDownIcon, ClipboardDocumentIcon, CodeBracketIcon, PencilSquareIcon, ArrowPathIcon, ArrowsRightLeftIcon } from '@heroicons/vue/24/outline'
 
 const props = defineProps({
   message: { type: Object, required: true },
   live: { type: Boolean, default: false }, // réponse en cours de génération
   variants: { type: Array, default: () => [] }, // messages de même parent, celui-ci compris
   locked: { type: Boolean, default: false }, // une réponse est en cours : ni régénérer, ni changer de variante
-  regenerateError: { type: String, default: '' }, // pourquoi « régénérer » est bloqué
+  sendError: { type: String, default: '' }, // pourquoi « régénérer » et « modifier » sont bloqués
   hasRaw: { type: Boolean, default: false }, // requête brute disponible (réponses générées dans cette session)
 })
-const emit = defineEmits(['raw', 'regenerate', 'select-variant'])
+const emit = defineEmits(['raw', 'regenerate', 'edit', 'select-variant']) // edit : (nouveau texte)
+
+// --- Modification d'un message envoyé : le focus revient sur « modifier » après une annulation
+const editing = ref(false)
+const editButton = ref(null)
+async function closeEditor() {
+  editing.value = false
+  await nextTick()
+  editButton.value?.focus()
+}
 
 const html = computed(() => renderMarkdown(props.message.content))
 

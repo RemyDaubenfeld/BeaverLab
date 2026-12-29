@@ -201,6 +201,18 @@ async function regenerate({ think, id = null }) {
   await generate(think)
 }
 
+// Modifie un message envoyé et relance : nouvelle variante, de même parent. L'original et toute sa suite restent.
+async function editMessage(id, text, { think }) {
+  const c = conversation.value
+  if (!c || streaming.value || !c.model) return
+  const original = thread.value.find((m) => m.id === id)
+  const content = text.trim()
+  if (original?.role !== 'user' || !content || content === original.content) return
+  c.leaf = original.parent
+  appendMessage(c, { role: 'user', content })
+  await generate(think)
+}
+
 // Affiche une autre variante d'un message : le fil passe par elle, puis descend par les messages les plus récents.
 // Seule la fin du fil est enregistrée, sans faire remonter la conversation dans la liste.
 async function selectVariant(id) {
@@ -356,6 +368,7 @@ export function useChat() {
     renameConversation,
     send,
     regenerate,
+    editMessage,
     selectVariant,
     continueReply,
     stop,

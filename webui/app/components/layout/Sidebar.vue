@@ -3,7 +3,7 @@
     <!-- haut : logo + navigation -->
     <div class="p-4">
       <div class="mb-6 flex justify-center px-2 text-lg font-display font-semibold text-bc-text-primary">
-        <img  src="assets/img/BeaverCode_logo.webp" alt="Logo BeaverCode">
+        <img  src="assets/img/BeaverLab_logo.webp" alt="Logo BeaverLab">
       </div>
 
       <nav class="flex flex-col gap-1">

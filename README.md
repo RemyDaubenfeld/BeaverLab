@@ -1,19 +1,40 @@
-# BeaverCode
+<p align="center">
+  <img src=".github/assets/BeaverProject_logo.webp" alt="BeaverProject" width="420">
+</p>
+
+# BeaverProject
 
 ![status](https://img.shields.io/badge/status-work--in--progress-yellow)
 
-BeaverCode is a local-first AI workbench for a modest machine (developed on a laptop with a 4 GB GPU and 32 GB of RAM). It is one Nuxt WebUI that lets you:
+BeaverProject is a local-first AI toolkit for a modest machine (developed on a laptop with a 4 GB GPU and 32 GB of RAM). It brings together two separate but complementary projects:
+
+| | Project | What it is |
+|---|---|---|
+| <img src=".github/assets/BeaverLab_logo.webp" alt="BeaverLab" width="140"> | **BeaverLab**, the WebUI | Try models, compare them, tune the engines. **This repository, usable today.** |
+| <img src=".github/assets/BeaverCode_logo.webp" alt="BeaverCode" width="140"> | **BeaverCode**, the harness | The coding agent, forked from OpenFox. Planned, not integrated yet. |
+
+> The UI and the project notes are in French (English coming soon).
+
+## Why these names
+
+**BeaverCode, the harness.** The beaver, a tireless builder working away in its corner. BeaverCode is the coding agent: it builds code, locally, on your machine.
+
+**BeaverLab, the WebUI.** The same beaver, in its lab. BeaverLab is where you try models, compare them and tune the engines.
+
+In one sentence: **BeaverLab prepares and tests, BeaverCode builds.**
+
+The two stand on their own. BeaverCode only needs a provider (Ollama, llama.cpp, any OpenAI-compatible server); BeaverLab is an optional companion that helps you pick and tune the model it runs on.
+
+## BeaverLab
+
+BeaverLab is one Nuxt WebUI that lets you:
 
 - manage local models in Ollama;
 - chat with them;
 - benchmark them;
 - compare them with the same models running in other engines (llama.cpp, any OpenAI-compatible server, free online APIs).
 
-A coding agent harness, forked from OpenFox, is the next major piece. It is not integrated yet.
-
-> The UI and the project notes are in French (English comming soon).
-
-## Features
+## BeaverLab features
 
 ### Models
 
@@ -67,15 +88,14 @@ The **global provider** (Settings → Général) chooses which models the chat a
 - **Logs page**: one tab per source (Ollama, system journal, each provider container). Secrets in command lines are masked.
 - **Monitoring bar** on every page: CPU, RAM, GPU (with temperature), power profile.
 
-### Coding agent harness (planned)
+## BeaverCode, the coding agent harness (planned)
 
-The harness is based on the OpenFox engine. It will provide:
+BeaverCode is based on the OpenFox engine. It runs on its own, plugged into a provider, and will mainly be shared as a VS Code / VSCodium extension. It will provide:
 - tool calling through MCP servers;
 - agents with restricted tools;
-- context compaction;
-- a Harness tab in the same WebUI.
+- context compaction.
 
-Not started in the WebUI yet.
+BeaverLab will be able to manage its MCP servers, agents, skills and commands (Plugins page), but BeaverCode will never need BeaverLab to run. Not integrated yet.
 
 ## Requirements
 
@@ -232,4 +252,4 @@ There are two deliberate backends behind one frontend:
 
 Work in progress:
 - model management, chat, benchmark and providers work day to day;
-- next steps: the coding agent harness (engine, MCP servers, agents), then a VSCodium extension.
+- next steps: BeaverCode, the coding agent harness (engine, MCP servers, agents), then its VSCodium extension.

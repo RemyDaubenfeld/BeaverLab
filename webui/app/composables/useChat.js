@@ -17,6 +17,8 @@ const errorMessage = ref('')
 // pour « le dernier message », lire la fin de `thread`, jamais celle de `messages`.
 const thread = computed(() => (conversation.value ? threadOf(conversation.value.messages, conversation.value.leaf) : []))
 let abortController = null
+// Le modèle de la conversation lit-il les images ? Tenu à jour par useChatModel.js (capacité « vision »)
+const canSeeImages = ref(false)
 
 // Requête brute de chaque réponse générée dans cette session : { request: corps envoyé à Ollama, done: dernier
 // morceau de sa réponse }. Gardée en mémoire seulement (clé : l'id du message), pas enregistrée avec la conversation :
@@ -87,7 +89,9 @@ async function loadConversations() {
   }
 }
 
-async function openConversation(id) {
+// `message` (résultat d'une recherche) : fil affiché jusqu'à lui, même dans une autre variante, et amené à l'écran
+const foundMessage = ref(null)
+async function openConversation(id, message = null) {
   if (streaming.value) return
   errorMessage.value = ''
   try {
@@ -95,6 +99,8 @@ async function openConversation(id) {
     // conversations enregistrées avant l'ajout d'un réglage : les réglages manquants prennent « valeur du modèle »
     c.options = { ...DEFAULT_OPTIONS(), ...c.options }
     c.provider ??= OLLAMA // conversations d'avant le choix du fournisseur (18/12) : toutes avec Ollama
+    if (message && !threadOf(c.messages, c.leaf).some((m) => m.id === message)) c.leaf = latestLeaf(c.messages, message)
+    foundMessage.value = message
     conversation.value = c
   } catch (e) {
     errorMessage.value = e.data?.statusMessage ?? 'Impossible d\'ouvrir la conversation'
@@ -172,16 +178,28 @@ function appendMessage(c, message) {
   c.leaf = id
 }
 
+// Range sur le serveur les images jointes (prepareImage() dans utils/chatImages.js) ; rend ce que garde le message.
+// Lève une erreur si l'une est refusée : à appeler avant send(), pour ne pas perdre le message en cours de saisie.
+async function uploadImages(images) {
+  const { id } = conversation.value
+  return Promise.all(images.map(async ({ data, width, height }) => {
+    const saved = await $fetch(`/api/chat/conversations/${id}/images`, { method: 'POST', body: { data } })
+    return { id: saved.id, width, height }
+  }))
+}
+
+const imageUrl = (image) => `/api/chat/conversations/${conversation.value.id}/images/${image.id}`
+
 // `think` : true/false pour un modèle à réflexion, null sinon (paramètre non envoyé à Ollama)
-async function send(text, { think }) {
+async function send(text, { think, images = [], files = [] }) {
   const c = conversation.value
   if (!c || streaming.value || !c.model) return
   if (text != null) {
     const content = text.trim()
-    if (!content) return
-    appendMessage(c, { role: 'user', content })
+    if (!content && !images.length && !files.length) return
+    appendMessage(c, { role: 'user', content, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) })
     // titre automatique tiré du premier message, sauf si la conversation a déjà été renommée
-    if (c.messages.length === 1 && c.title === DEFAULT_TITLE) c.title = content.replace(/\s+/g, ' ').slice(0, 60)
+    if (c.messages.length === 1 && c.title === DEFAULT_TITLE) c.title = content.replace(/\s+/g, ' ').slice(0, 60) || files[0]?.name.slice(0, 60) || 'Image'
   }
   await generate(think)
 }
@@ -209,7 +227,7 @@ async function editMessage(id, text, { think }) {
   const content = text.trim()
   if (original?.role !== 'user' || !content || content === original.content) return
   c.leaf = original.parent
-  appendMessage(c, { role: 'user', content })
+  appendMessage(c, { role: 'user', content, ...(original.images ? { images: original.images } : {}), ...(original.files ? { files: original.files } : {}) }) // mêmes pièces jointes
   await generate(think)
 }
 
@@ -267,7 +285,9 @@ async function generate(think, { continuing = false } = {}) {
   // la réponse à prolonger (qui est aussi le message qui va recevoir la suite)
   const history = thread.value
     .filter((m) => !m.error)
-    .map((m) => ({ role: m.role, content: m.content }))
+    .map((m) => ({ role: m.role, content: messageText(m), ...(m.images && canSeeImages.value ? { images: m.images } : {}) }))
+  // conversation avec images, continuée avec un modèle qui ne les lit pas : le texte seul part, et on le dit
+  const hiddenImages = !canSeeImages.value && thread.value.some((m) => m.images)
   const viaProvider = provider !== OLLAMA
   if (!continuing) {
     appendMessage(c, {
@@ -278,6 +298,7 @@ async function generate(think, { continuing = false } = {}) {
     })
   }
   const reply = thread.value.at(-1) // objet réactif : chaque morceau reçu met l'affichage à jour
+  if (hiddenImages && !continuing) reply.notices = [`Images non envoyées : ${model} ne les lit pas`]
   if (reply.thinking === undefined) reply.thinking = ''
   const previousStats = continuing ? reply.stats : null
   delete reply.stats
@@ -293,7 +314,7 @@ async function generate(think, { continuing = false } = {}) {
     const response = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, provider, messages: history, system: c.system, options: c.options, think, continue: continuing }),
+      body: JSON.stringify({ conversation: c.id, model, provider, messages: history, system: c.system, options: c.options, think, continue: continuing }),
       signal: abortController.signal,
     })
     if (!response.ok || !response.body) {
@@ -390,6 +411,10 @@ export function useChat() {
     openConversation,
     deleteConversation,
     renameConversation,
+    foundMessage,
+    canSeeImages,
+    uploadImages,
+    imageUrl,
     send,
     regenerate,
     editMessage,

@@ -17,6 +17,8 @@
         :locked="streaming"
         :send-error="sendError"
         :data-message="message.id"
+        class="scroll-mt-3"
+        :class="highlighted === message.id ? 'rounded-bc outline-2 outline-offset-4 outline-bc-orange' : ''"
         @regenerate="regenerate({ think: thinkParam, id: message.id })"
         @edit="(text) => editMessage(message.id, text, { think: thinkParam })"
         @select-variant="showVariant"
@@ -39,7 +41,7 @@ const props = defineProps({
   settingsError: { type: String, default: '' }, // réglage invalide dans le panneau : « régénérer » et « modifier » bloqués
 })
 
-const { conversation, thread, streaming, rawExchange, regenerate, editMessage, selectVariant, deleteVariant } = useChat()
+const { conversation, thread, streaming, rawExchange, foundMessage, regenerate, editMessage, selectVariant, deleteVariant } = useChat()
 const sendError = computed(() => props.settingsError || (conversation.value?.model ? '' : 'Choisis d\'abord un modèle'))
 const scroller = ref(null)
 
@@ -95,8 +97,16 @@ async function removeVariant(id) {
   button?.focus({ preventScroll: true })
 }
 
-watch(() => conversation.value?.id, () => {
-  stickToBottom = true
-  nextTick(scrollToBottom)
+// Conversation ouverte : en bas du fil, ou sur le message trouvé par la recherche (entouré un instant)
+const highlighted = ref(null)
+watch(conversation, async () => {
+  const target = foundMessage.value
+  foundMessage.value = null
+  stickToBottom = !target
+  await nextTick()
+  if (!target) return scrollToBottom()
+  scroller.value?.querySelector(`[data-message="${target}"]`)?.scrollIntoView({ block: 'start' })
+  highlighted.value = target
+  setTimeout(() => { if (highlighted.value === target) highlighted.value = null }, 2500)
 }, { immediate: true })
 </script>

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getOllamaUrl } from './settings.service';
 import { chatOptionsError } from '#shared/chatOptions';
+import { deleteChatImages, imageIds, readChatImage } from './chatImages.service';
 import { threadOf, toTree, treeError } from '#shared/messageTree';
 
 // --- Chat manuel (page WebUI) ------------------------------------------------------------------
@@ -42,6 +43,8 @@ export interface ChatMessage {
   parent: string | null // message précédent ; même parent = variantes (shared/messageTree.ts)
   role: 'user' | 'assistant'
   content: string
+  images?: Array<{ id: string; width: number; height: number }> // images jointes : fichiers de chatImages.service.ts
+  files?: Array<{ name: string; text: string }> // fichiers texte joints : envoyés devant le texte (app/utils/chatFiles.js)
   thinking?: string
   model?: string // modèle qui a produit la réponse (on peut changer de modèle en cours de conversation)
   provider?: string // fournisseur de ce modèle (absent = Ollama)
@@ -68,7 +71,7 @@ export interface Conversation {
 export interface ChatRequest {
   model: string
   provider: string // 'ollama' ou id d'un fournisseur ajouté (le modèle est alors le nom d'un de ses presets)
-  messages: Array<{ role: 'user' | 'assistant'; content: string }>
+  messages: Array<{ role: 'user' | 'assistant'; content: string; images?: string[] }> // images en base64, format d'Ollama
   system: string
   options: ChatOptions
   think: boolean | null // null = modèle sans capacité thinking : paramètre non envoyé
@@ -110,16 +113,19 @@ function validateProviderId(v: unknown): string {
   return v as string;
 }
 
-export function validateChatRequest(body: unknown): ChatRequest {
+export async function validateChatRequest(body: unknown): Promise<ChatRequest> {
   const b = (body ?? {}) as Record<string, unknown>;
   if (typeof b.model !== 'string' || !MODEL_RE.test(b.model)) fail('Modèle invalide');
   if (!Array.isArray(b.messages) || !b.messages.length) fail('Aucun message');
-  const messages = (b.messages as unknown[]).map((m) => {
+  const messages = await Promise.all((b.messages as unknown[]).map(async (m) => {
     const msg = (m ?? {}) as Record<string, unknown>;
     if (msg.role !== 'user' && msg.role !== 'assistant') fail('Rôle de message invalide');
     if (typeof msg.content !== 'string') fail('Contenu de message invalide');
-    return { role: msg.role as 'user' | 'assistant', content: msg.content as string };
-  });
+    const ids = imageIds(msg.images);
+    if (!ids || (ids.length && msg.role !== 'user')) fail('Images du message invalides');
+    const images = await Promise.all(ids!.map(async (id) => (await readChatImage(String(b.conversation ?? ''), id)).toString('base64')));
+    return { role: msg.role as 'user' | 'assistant', content: msg.content as string, ...(images.length ? { images } : {}) };
+  }));
   const continuing = b.continue === true;
   // une requête normale se termine par le message de l'utilisateur ; « Continuer », par la réponse à prolonger
   if (messages[messages.length - 1]!.role !== (continuing ? 'assistant' : 'user')) {
@@ -204,6 +210,45 @@ export async function listConversations(): Promise<ConversationSummary[]> {
   return summaries.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 }
 
+export interface SearchResult {
+  id: string // conversation
+  count: number // messages qui contiennent le texte, toutes variantes comprises
+  message: string | null // premier d'entre eux, dans le fil affiché si possible ; null : seulement dans le titre
+  before: string
+  match: string
+  after: string
+}
+
+// sans accents ni majuscules, à longueur égale : la position trouvée sert aussi dans le texte d'origine
+const fold = (s: string) => s.replace(/[\u00c0-\u024f]/g, (c) => c.normalize('NFD')[0]!).toLowerCase();
+
+/** Conversations qui contiennent ce texte : titre, messages, fichiers joints. Pas les réflexions. */
+export async function searchConversations(query: string): Promise<SearchResult[]> {
+  const q = fold(query.normalize('NFC').trim().replace(/\s+/g, ' '));
+  if (q.length < 2) return [];
+  const files = (await readdir(CONVERSATIONS_DIR).catch(() => [] as string[])).filter((f) => f.endsWith('.json'));
+  const results = await Promise.all(files.map(async (file): Promise<SearchResult | null> => {
+    try {
+      const c = parseConversation(await readFile(join(CONVERSATIONS_DIR, file), 'utf-8'));
+      const found = c.messages.flatMap((m) => {
+        for (const raw of [m.content, ...(m.files ?? []).flatMap((f) => [f.name, f.text])]) {
+          const text = raw.normalize('NFC').replace(/\s+/g, ' ');
+          const at = fold(text).indexOf(q);
+          if (at >= 0) return [{ message: m.id, before: text.slice(Math.max(0, at - 30), at), match: text.slice(at, at + q.length), after: text.slice(at + q.length, at + q.length + 60) }];
+        }
+        return [];
+      });
+      const shown = new Set(threadOf(c.messages, c.leaf).map((m) => m.id));
+      const best = found.find((f) => shown.has(f.message)) ?? found[0];
+      if (best) return { id: c.id, count: found.length, ...best };
+      return fold(c.title.normalize('NFC')).includes(q) ? { id: c.id, count: 0, message: null, before: '', match: '', after: '' } : null;
+    } catch {
+      return null; // fichier illisible : ignoré, comme dans la liste
+    }
+  }));
+  return results.filter((r) => r !== null);
+}
+
 export async function getConversation(id: string): Promise<Conversation> {
   try {
     return parseConversation(await readFile(conversationPath(id), 'utf-8'));
@@ -213,6 +258,10 @@ export async function getConversation(id: string): Promise<Conversation> {
   }
 }
 
+// mêmes limites que la page (app/utils/chatFiles.js)
+const validFiles = (files: unknown) => files == null || (Array.isArray(files) && files.length <= 10
+  && files.every((f) => typeof f?.name === 'string' && f.name.length <= 255 && typeof f.text === 'string' && f.text.length <= 200_000));
+
 export function validateConversation(id: string, body: unknown): Conversation {
   const b = (body ?? {}) as Record<string, unknown>;
   if (b.id !== id) fail('Identifiant incohérent');
@@ -221,7 +270,7 @@ export function validateConversation(id: string, body: unknown): Conversation {
   if (typeof b.system !== 'string') fail('Prompt système invalide');
   if (!Array.isArray(b.messages)) fail('Messages invalides');
   for (const m of b.messages as Array<Record<string, unknown>>) {
-    if ((m?.role !== 'user' && m?.role !== 'assistant') || typeof m.content !== 'string') fail('Message invalide');
+    if ((m?.role !== 'user' && m?.role !== 'assistant') || typeof m.content !== 'string' || !imageIds(m.images) || !validFiles(m.files)) fail('Message invalide');
   }
   const treeProblem = treeError(b.messages as unknown[], b.leaf);
   if (treeProblem) fail(treeProblem);
@@ -266,4 +315,5 @@ export async function setConversationLeaf(id: string, leaf: unknown): Promise<st
 
 export async function deleteConversation(id: string): Promise<void> {
   await rm(conversationPath(id), { force: true });
+  await deleteChatImages(id);
 }

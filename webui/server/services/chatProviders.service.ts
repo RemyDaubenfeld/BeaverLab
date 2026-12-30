@@ -2,6 +2,7 @@ import type { ChatRequest } from './chat.service';
 import { openaiApiBase, type ProviderSetting } from './settings.service';
 import { CLOUD_OPTION_KEYS } from '#shared/chatOptions';
 import { authHeaders, listProviderLoaded, unloadProviderModel } from './providers.service';
+import { imageDataUrl } from './chatImages.service';
 import { getLoadedModels, unloadModel } from './ollama.service';
 
 // --- Chat vers un fournisseur ajouté (page WebUI) -----------------------------------------------
@@ -38,7 +39,11 @@ const LLAMACPP_OPTION_KEYS: Record<string, string> = {
 };
 
 function llamacppPayload(req: ChatRequest): Record<string, unknown> {
-  const messages = req.system ? [{ role: 'system', content: req.system }, ...req.messages] : req.messages;
+  // images : morceaux du contenu dans l'API OpenAI, champ `images` à part chez Ollama
+  const thread = req.messages.map(({ images, ...m }) => (images?.length
+    ? { ...m, content: [...(m.content ? [{ type: 'text', text: m.content }] : []), ...images.map((i) => ({ type: 'image_url', image_url: { url: imageDataUrl(i) } }))] }
+    : m));
+  const messages = req.system ? [{ role: 'system', content: req.system }, ...thread] : thread;
   const payload: Record<string, unknown> = { model: req.model, messages, stream: true };
   for (const [key, name] of Object.entries(LLAMACPP_OPTION_KEYS)) {
     const value = req.options[key as keyof ChatRequest['options']];

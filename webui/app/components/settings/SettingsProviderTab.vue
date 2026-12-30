@@ -126,10 +126,15 @@
                       <input v-model.trim="presetEdit[k]" type="text" :placeholder="presetsFile.common[k] ?? ''" class="w-24 font-mono px-2 py-1 rounded-bc bg-bc-surface-alt border border-bc-border text-sm text-bc-text-primary placeholder-bc-text-muted focus:outline-none focus:border-bc-orange" />
                     </label>
                   </div>
+                  <label v-if="preset.images !== null" class="mt-2 flex items-start gap-2 text-bc-text-secondary">
+                    <input v-model="presetImages" type="checkbox" class="mt-0.5 accent-bc-orange" />
+                    <span>Lire les images, sur le processeur : pas de VRAM en plus, ~1 Go de RAM, et une lecture lente (environ 4 s par image pour gemma4:e2b, 30 s pour Qwen4 35B)</span>
+                  </label>
                   <p v-if="presetEditError" class="mt-1 text-bc-danger">{{ presetEditError }}</p>
                 </td>
                 <td v-else class="py-1.5 px-3 font-mono text-xs text-bc-text-secondary">
-                  <span v-for="(v, k) in preset.values" v-show="k !== 'model'" :key="k" class="mr-3 inline-block break-all"><span class="text-bc-text-primary">{{ k }}</span> = {{ v }}</span>
+                  <span v-for="(v, k) in preset.values" v-show="!['model', 'mmproj', 'no-mmproj-offload'].includes(k)" :key="k" class="mr-3 inline-block break-all"><span class="text-bc-text-primary">{{ k }}</span> = {{ v }}</span>
+                  <span v-if="preset.images !== null" class="inline-block font-body">images : {{ preset.images ? 'oui' : 'non' }}</span>
                 </td>
 
                 <td class="py-1.5 px-3 text-xs whitespace-nowrap">
@@ -225,12 +230,14 @@ function presetState(name) {
 
 // modification d'un preset (écrite tout de suite dans models.ini, appliquée au prochain redémarrage)
 const presetEdit = reactive({})
+const presetImages = ref(false) // projecteur d'images du preset
 const presetEditError = ref('')
 const presetSaving = ref(false)
 
 function startPresetEdit(preset) {
   editingPreset.value = preset.name
   presetEditError.value = ''
+  presetImages.value = !!preset.images
   for (const k of editableKeys.value) presetEdit[k] = preset.values[k] ?? ''
 }
 
@@ -241,14 +248,15 @@ async function savePreset(preset) {
     const before = preset.values[k] ?? ''
     if (presetEdit[k] !== before) changes[k] = presetEdit[k] === '' ? null : presetEdit[k]
   }
-  if (!Object.keys(changes).length) {
+  const images = presetImages.value !== !!preset.images ? presetImages.value : undefined
+  if (!Object.keys(changes).length && images === undefined) {
     editingPreset.value = null
     return
   }
   presetSaving.value = true
   presetEditError.value = ''
   try {
-    await $fetch(`/api/providers/${provider.id}/presets/${encodeURIComponent(preset.name)}`, { method: 'PUT', body: { changes } })
+    await $fetch(`/api/providers/${provider.id}/presets/${encodeURIComponent(preset.name)}`, { method: 'PUT', body: { changes, images } })
     editingPreset.value = null
     await loadProviderConfig(provider.id)
   } catch (e) {

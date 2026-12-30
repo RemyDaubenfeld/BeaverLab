@@ -41,6 +41,7 @@
   /* Type */
   --font-display: 'Space Grotesk', sans-serif;
   --font-body: 'Inter', sans-serif;
+  --font-sans: 'Inter', sans-serif; /* classe `font-sans` : sans elle, police du système */
   --font-mono: 'JetBrains Mono', monospace;
 
   /* Shape */

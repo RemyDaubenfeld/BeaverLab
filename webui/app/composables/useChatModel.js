@@ -6,7 +6,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 // Seuls les modèles du FOURNISSEUR GLOBAL sont proposés (Paramétrage → Général) : Ollama, ou les presets d'un
 // fournisseur ajouté. Une ancienne conversation d'un autre fournisseur garde le sien (avec un avertissement).
 export function useChatModel() {
-  const { conversation, providerGroups, loadProviderModels } = useChat()
+  const { conversation, providerGroups, loadProviderModels, canSeeImages } = useChat()
   const { modelName, modelList } = useModels()
 
   // réglages lus dans Paramétrage : modèle par défaut du fournisseur global, et ce fournisseur ; undefined = pas encore lus
@@ -75,6 +75,14 @@ export function useChatModel() {
   const canThink = computed(() => !!currentModel.value?.capabilities?.includes('thinking'))
   // true/false pour un modèle à réflexion ; null sinon (paramètre non envoyé : Ollama refuse `think` pour un modèle qui n'a pas la capacité)
   const thinkParam = computed(() => (canThink.value ? conversation.value.think : null))
+
+  // Images : capacité lue chez le fournisseur de la conversation, même s'il n'est plus le global (currentModel est alors null)
+  watch(() => {
+    const { model, provider } = conversation.value ?? {}
+    const found = isOllama.value ? modelList.value?.find((m) => m.name === model)
+      : providerGroups.value.find((g) => g.provider === provider)?.models.find((m) => m.preset === model)
+    return !!found?.capabilities?.includes('vision')
+  }, (sees) => { canSeeImages.value = sees }, { immediate: true })
 
   // Fiche du modèle choisi : contexte appliqué en « valeur du modèle » (jauge de contexte), réglages du modelfile
   // et template (requête brute). Ollama : /api/model/show, rechargée à chaque changement de modèle. Preset d'un

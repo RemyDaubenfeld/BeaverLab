@@ -10,7 +10,22 @@
       @submit="(text) => emit('edit', text)"
     />
     <div v-else class="max-w-[80%] whitespace-pre-wrap break-words rounded-bc border-2 border-bc-border-strong bg-bc-orange-tint px-3.5 py-2.5 text-sm text-bc-text-primary shadow-bc-hard-sm">
-      {{ message.content }}
+      <div v-if="message.images?.length" class="flex flex-wrap gap-2" :class="message.content ? 'mb-2' : ''">
+        <a v-for="(image, i) in message.images" :key="image.id" :href="imageUrl(image)" target="_blank" rel="noopener" title="Ouvrir l'image" class="block rounded-bc">
+          <img :src="imageUrl(image)" :width="image.width" :height="image.height" :alt="`Image ${i + 1} jointe au message`" class="h-auto max-h-60 w-auto max-w-full rounded-bc border border-bc-border" />
+        </a>
+      </div>
+      <div v-if="message.files?.length" class="space-y-1.5 whitespace-normal" :class="message.content ? 'mb-2' : ''">
+        <details v-for="(file, i) in message.files" :key="i" class="group/file rounded-md border border-bc-border bg-bc-surface text-xs">
+          <summary class="flex cursor-pointer select-none items-center gap-1.5 rounded-md px-2.5 py-1.5">
+            <DocumentTextIcon class="h-4 w-4 shrink-0 text-bc-text-muted" />
+            <span class="min-w-0 truncate font-mono">{{ file.name }}</span>
+            <span class="shrink-0 text-bc-text-secondary">{{ lineCount(file.text) }}</span>
+            <ChevronDownIcon class="h-3.5 w-3.5 shrink-0 text-bc-text-muted transition-transform group-open/file:rotate-180" />
+          </summary>
+          <pre class="max-h-72 overflow-auto border-t border-bc-border px-2.5 py-2 font-mono text-[11px] leading-relaxed text-bc-text-secondary">{{ file.text }}</pre>
+        </details>
+      </div>{{ message.content }}
     </div>
     <div v-if="!editing" class="flex min-h-6 items-center gap-x-3 font-mono text-[11px] text-bc-text-secondary">
       <button
@@ -139,7 +154,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue'
-import { BeakerIcon, LightBulbIcon, ChevronDownIcon, ClipboardDocumentIcon, CodeBracketIcon, PencilSquareIcon, ArrowPathIcon, ArrowsRightLeftIcon } from '@heroicons/vue/24/outline'
+import { BeakerIcon, LightBulbIcon, ChevronDownIcon, ClipboardDocumentIcon, CodeBracketIcon, DocumentTextIcon, PencilSquareIcon, ArrowPathIcon, ArrowsRightLeftIcon } from '@heroicons/vue/24/outline'
 
 const props = defineProps({
   message: { type: Object, required: true },
@@ -150,6 +165,12 @@ const props = defineProps({
   hasRaw: { type: Boolean, default: false }, // requête brute disponible (réponses générées dans cette session)
 })
 const emit = defineEmits(['raw', 'to-test', 'regenerate', 'edit', 'select-variant', 'delete-variant']) // edit : (nouveau texte)
+
+const { imageUrl } = useChat()
+function lineCount(text) {
+  const n = text.replace(/\n$/, '').split('\n').length
+  return `${n} ligne${n > 1 ? 's' : ''}`
+}
 
 // --- Modification d'un message envoyé : le focus revient sur « modifier » après une annulation
 const editing = ref(false)

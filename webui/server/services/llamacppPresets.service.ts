@@ -98,6 +98,7 @@ interface OllamaModelInfo {
   name: string
   size: number
   blob: string | null // « sha256-… » (fichier du modèle)
+  projector: string | null // « sha256-… » du projecteur d'images (modèle vision), pour `mmproj`
   completion: boolean
   capabilities: string[] // capacités d'Ollama (completion, tools, thinking, vision…) : reprises par le preset jumeau
   moe: boolean
@@ -120,7 +121,8 @@ async function ollamaModels(): Promise<OllamaModelInfo[]> {
     if (cached) return { ...cached, name: m.name };
     const show = await $fetch<{ modelfile?: string, parameters?: string, capabilities?: string[], model_info?: Record<string, unknown> }>(
       getOllamaUrl('/api/show'), { method: 'POST', body: { model: m.name }, timeout: 10000 });
-    const from = /^FROM\s+(\S+)/m.exec(show.modelfile ?? '')?.[1];
+    // 1er FROM : le modèle ; 2e : le projecteur d'images (la ligne DRAFT, elle, est un modèle brouillon)
+    const [from, projector] = [...(show.modelfile ?? '').matchAll(/^FROM\s+(\S+)/gm)].map((x) => x[1]!);
     const info = show.model_info ?? {};
     const num = (suffix: string) => {
       const key = Object.keys(info).find((k) => k.endsWith(suffix));
@@ -134,6 +136,7 @@ async function ollamaModels(): Promise<OllamaModelInfo[]> {
     const result: OllamaModelInfo = {
       name: m.name, size: m.size,
       blob: from && /sha256-[0-9a-f]{64}$/.test(from) ? basename(from) : null,
+      projector: projector && /sha256-[0-9a-f]{64}$/.test(projector) && show.capabilities?.includes('vision') ? basename(projector) : null,
       completion: (show.capabilities ?? []).includes('completion'),
       capabilities: show.capabilities ?? [],
       moe: (num('.expert_count') ?? 0) > 0,
@@ -365,6 +368,7 @@ export interface FilePreset {
   auto: boolean // ajouté par la synchronisation
   ollama_models: string[] // modèles d'Ollama qui utilisent ce blob
   local_file: string | null // GGUF du dossier /models lu par ce preset (sinon null)
+  images: boolean | null // projecteur d'images chargé (mmproj) ; null : le modèle n'en a pas
 }
 
 export interface PresetsFile {
@@ -387,6 +391,7 @@ export async function readPresetsFile(provider: ProviderSetting, info: Container
   const { lines, sections } = parseIni(text);
   const byBlob = new Map<string, string[]>();
   for (const m of models) if (m.blob) byBlob.set(m.blob, [...(byBlob.get(m.blob) ?? []), m.name]);
+  const withProjector = new Set(models.filter((m) => m.projector).map((m) => m.blob));
   const common = sections.find((s) => s.name === '*');
   return {
     file: where.file,
@@ -399,6 +404,7 @@ export async function readPresetsFile(provider: ProviderSetting, info: Container
         values,
         auto: lines.slice(s.start, s.header).some((l) => l.includes(AUTO_MARK)),
         ollama_models: blob ? byBlob.get(blob) ?? [] : [],
+        images: values.mmproj ? true : withProjector.has(blob) ? false : null,
         local_file: where.local && values.model?.startsWith(`${where.local.container}/`) ? values.model.slice(where.local.container.length + 1) : null,
       };
     }),
@@ -435,9 +441,10 @@ export async function readPreset(info: ContainerInfo, preset: string): Promise<{
 
 /** Change les réglages d'un preset. `changes` : clé → valeur, ou null pour retirer la clé (héritée de [*]).
  *  `notes` : clé → commentaire de fin de ligne (résultat d'un réglage automatique), écrit par le serveur seulement. */
-export function updatePreset(provider: ProviderSetting, info: ContainerInfo, preset: string, changes: Record<string, string | null>, notes: Record<string, string> = {}): Promise<void> {
+export function updatePreset(provider: ProviderSetting, info: ContainerInfo, preset: string, changes: Record<string, string | null>, notes: Record<string, string> = {}, fromServer = false): Promise<void> {
   return serialized(async () => {
     for (const [k, v] of Object.entries(changes)) {
+      if (IMAGE_KEYS.includes(k) && fromServer) continue;
       if (!EDITABLE[k]) throw createError({ statusCode: 400, statusMessage: `Réglage non modifiable : ${k}` });
       if (v !== null && !EDITABLE[k]!(String(v).trim())) throw createError({ statusCode: 400, statusMessage: `Valeur invalide pour ${k} : ${v}` });
     }
@@ -472,6 +479,20 @@ export function updatePreset(provider: ProviderSetting, info: ContainerInfo, pre
   });
 }
 
+const IMAGE_KEYS = ['mmproj', 'no-mmproj-offload'];
+
+/** Active ou coupe les images d'un preset. Le chemin du projecteur vient d'Ollama, jamais de la page.
+ *  Projecteur gardé sur le processeur : aucune VRAM prise (les réglages du preset restent bons), en échange d'une lecture
+ *  plus lente — mesuré le 30/12 : ~4 s par image pour gemma4:e2b, ~30 s pour Qwen4 35B (1 200 tokens). */
+export async function setPresetImages(provider: ProviderSetting, info: ContainerInfo, preset: string, on: boolean): Promise<void> {
+  if (!on) return updatePreset(provider, info, preset, { mmproj: null, 'no-mmproj-offload': null }, {}, true);
+  const found = await readPreset(info, preset);
+  if (!found) throw createError({ statusCode: 404, statusMessage: `Preset inconnu : ${preset}` });
+  const projector = (await ollamaModels()).find((m) => m.projector && m.blob === basename(found.own.model ?? ''))?.projector;
+  if (!projector || !found.where.ollamaDir) throw createError({ statusCode: 409, statusMessage: 'Pas de projecteur d\'images pour ce modèle dans Ollama' });
+  await updatePreset(provider, info, preset, { mmproj: `${found.where.ollamaDir}/${projector}`, 'no-mmproj-offload': 'true' }, {}, true);
+}
+
 /** Redémarre le conteneur (llama-server relit models.ini ; le modèle chargé est déchargé) */
 export async function restartContainer(container: string): Promise<void> {
   await execFileAsync('docker', ['restart', container], { timeout: 60000 });
@@ -501,7 +522,7 @@ const PRESET_SAMPLING_ARGS: Record<string, string> = {
 };
 
 export async function benchmarkPresets(provider: ProviderSetting): Promise<BenchmarkPreset[]> {
-  const { data } = await $fetch<{ data: Array<{ id: string, status?: { args?: string[] } }> }>(
+  const { data } = await $fetch<{ data: Array<{ id: string, status?: { args?: string[] }, architecture?: { input_modalities?: string[] } }> }>(
     `${provider.url}/v1/models`, { timeout: 5000, headers: authHeaders(provider.api_key) });
   const byBlob = new Map<string, OllamaModelInfo>();
   try {
@@ -529,7 +550,12 @@ export async function benchmarkPresets(provider: ProviderSetting): Promise<Bench
       name: `llama.cpp/${m.id}`,
       preset: m.id,
       ollama_model: twin?.name ?? null,
-      capabilities: twin?.capabilities?.length ? twin.capabilities : local?.capabilities ?? ['completion'],
+      capabilities: [
+        ...(twin?.capabilities?.length ? twin.capabilities : local?.capabilities ?? ['completion']).filter((c) => c !== 'vision' && c !== 'audio'),
+        // images et son : seulement si le preset charge un projecteur (mmproj) — le jumeau d'Ollama, lui, a toujours le sien
+        ...(m.architecture?.input_modalities?.includes('image') || args.includes('--mmproj') ? ['vision'] : []),
+        ...(m.architecture?.input_modalities?.includes('audio') ? ['audio'] : []),
+      ],
       context: ctx >= 0 && Number(args[ctx + 1]) > 0 ? Number(args[ctx + 1]) : null,
       parameters,
     };

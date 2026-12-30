@@ -7,7 +7,7 @@
       :current-id="conversation?.id ?? null"
       :disabled="streaming"
       @new="newConversation()"
-      @open="openConversation"
+      @open="(id, message) => openConversation(id, message)"
       @delete="deleteConversation"
       @rename="renameConversation"
     />

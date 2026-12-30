@@ -1,5 +1,6 @@
 import { buildOllamaPayload, chatStream, validateChatRequest } from '../../services/chat.service';
 import { chatAdapterFor, freeProvidersGpu } from '../../services/chatProviders.service';
+import { withoutImageData } from '../../services/chatImages.service';
 import { refuseDuringTuning } from '../../services/presetTuning.service';
 import { getProvider, getSettings } from '../../services/settings.service';
 
@@ -9,10 +10,10 @@ import { getProvider, getSettings } from '../../services/settings.service';
 // son adaptateur (chatProviders.service.ts). Le client lit le flux avec fetch().body.getReader().
 // Lignes ajoutées par BeaverCode :
 // - EN TÊTE : {"beavercode_request": <corps envoyé>, "beavercode_endpoint": "POST /api/chat"}, pour la vue
-//   « requête brute » (le navigateur voit exactement ce que le moteur a reçu, sans le reconstruire) ;
+//   « requête brute » (ce que le moteur a reçu, sans le reconstruire ; seuls les octets des images sont omis) ;
 // - {"beavercode_notice": "…"} : modèle de l'autre moteur déchargé de la carte graphique pour faire de la place.
 export default defineEventHandler(async (event) => {
-  const req = validateChatRequest(await readBody(event));
+  const req = await validateChatRequest(await readBody(event));
   // service en ligne : rien sur la carte graphique, le réglage automatique d'un preset n'est pas gêné
   if (!getProvider(req.provider)?.cloud) refuseDuringTuning();
 
@@ -56,7 +57,7 @@ export default defineEventHandler(async (event) => {
 
   setResponseHeader(event, 'Content-Type', 'application/x-ndjson');
   setResponseHeader(event, 'Cache-Control', 'no-cache');
-  const head = [{ beavercode_request: payload, beavercode_endpoint: endpoint }, ...notices.map((n) => ({ beavercode_notice: n }))]
+  const head = [{ beavercode_request: withoutImageData(payload), beavercode_endpoint: endpoint }, ...notices.map((n) => ({ beavercode_notice: n }))]
     .map((line) => encoder.encode(JSON.stringify(line) + '\n'));
   const reader = body.getReader();
   const stream = new ReadableStream<Uint8Array>({

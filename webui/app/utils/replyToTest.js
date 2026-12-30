@@ -13,11 +13,12 @@ export function replyToTest(thread, reply) {
   const warnings = []
   if (index > 1) warnings.push('Cette question venait après d\'autres messages, que le benchmark n\'envoie pas : ajoute au prompt ce dont elle dépend.')
   if (reply.settings?.system?.trim()) warnings.push('La conversation avait un prompt système, que le benchmark n\'envoie pas : reprends dans le prompt les consignes utiles.')
+  if (question.images?.length) warnings.push('La question avait des images, que ce formulaire ne reprend pas : place les fichiers dans benchmark_tool/assets/vision/ et choisis la catégorie Vision.')
   return {
     category: reply.content.includes('```') ? 'code' : 'chat',
     id: `chat_${slug(question.content) || 'test'}`,
-    label: question.content.trim().replace(/\s+/g, ' ').slice(0, 60),
-    prompt: question.content,
+    label: (question.content.trim() || question.files?.[0]?.name || '').replace(/\s+/g, ' ').slice(0, 60),
+    prompt: messageText(question), // fichiers joints compris
     reply: reply.content,
     model: reply.model ?? '',
     warnings,

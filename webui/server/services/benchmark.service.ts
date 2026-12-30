@@ -119,6 +119,8 @@ interface ActiveRun {
   skipped: Set<string> // `${modèle}\t${id de test}` écartés faute de capacité (toutes seeds confondues)
   finished: Set<string> // modèles terminés ou arrêtés
   stopped: Map<string, StopAction> // modèles arrêtés un par un (voir stopBenchmarkModel())
+  toJudge: Set<string> // `${modèle}\t${id}@${seed}` : réponses reçues, pas encore notées par le juge
+  judgeRuns: Set<string> // autres runs à noter au début de celui-ci, pas encore finis
   previousPaused: PausedRun | null // run déjà en pause quand celui-ci a démarré : à ne pas écraser
   pausedWhole: boolean // tout le run est en pause : son fichier est écrit, ne plus y toucher
 }
@@ -160,10 +162,13 @@ function savePaused(run: ActiveRun, models: string[]): PausedRun {
     const left = ids.filter((id) => !planDone(run, model, id));
     if (left.length) plan[model] = [...new Set([...(plan[model] ?? []), ...left])];
   }
+  // réponses gardées dans les fichiers de run, que le juge n'a pas eu le temps de noter : à faire à la reprise
+  const judgeRuns = new Set([...(previous?.judge_runs ?? []), ...run.judgeRuns]);
+  if (run.pausedWhole && run.toJudge.size) judgeRuns.add(run.runId);
   const remaining = Object.values(plan).reduce((n, ids) => n + ids.length, 0);
   const paused: PausedRun = { plan, options: run.options, judgeModel: run.judgeModel, paused_at: new Date().toISOString(),
-    run_id: run.runId, remaining, total };
-  if (remaining) {
+    run_id: run.runId, ...(judgeRuns.size ? { judge_runs: [...judgeRuns] } : {}), remaining, total };
+  if (remaining || judgeRuns.size) {
     mkdirSync(fileURLToPath(new URL('../../.data/', import.meta.url)), { recursive: true });
     writeFileSync(PAUSED_RUN_PATH, JSON.stringify(paused, null, 2) + '\n', 'utf-8');
   } else if (getPausedRun()?.run_id === run.runId) {
@@ -211,10 +216,13 @@ export function runBenchmarkStream(params: BenchmarkRunRequest): LogEmitter {
 
   const args = [BENCHMARK_SCRIPT, '--stream-json', '--quiet', '--control-stdin', '--output', outputPath];
 
+  if (params.judgeRuns?.length) args.push('--judge-runs', ...params.judgeRuns);
+  if (params.rejudge) args.push('--rejudge');
+
   if (params.plan) {
     // un seul argument JSON (spawn sans shell : pas d'interprétation des caractères spéciaux)
     args.push('--plan', JSON.stringify(params.plan));
-  } else {
+  } else if (params.models.length) {
     args.push('--models', ...params.models);
     if (params.testIds.length > 0) {
       args.push('--tests', params.testIds.join(','));
@@ -236,9 +244,10 @@ export function runBenchmarkStream(params: BenchmarkRunRequest): LogEmitter {
 
   const proc = spawn(PYTHON_BIN, args, { env: pythonEnv() });
   proc.stdin.on('error', () => {}); // commande envoyée à un script qui vient de se terminer : sans effet
-  const tracked: ActiveRun | null = params.plan
-    ? { runId, proc, plan: params.plan, options: params.options, judgeModel: params.judgeModel, done: new Set(), skipped: new Set(),
-        finished: new Set(), stopped: new Map(), previousPaused: getPausedRun(), pausedWhole: false }
+  const tracked: ActiveRun | null = params.plan || params.judgeRuns?.length
+    ? { runId, proc, plan: params.plan ?? {}, options: params.options, judgeModel: params.judgeModel, done: new Set(), skipped: new Set(),
+        finished: new Set(), stopped: new Map(), toJudge: new Set(),
+        judgeRuns: new Set(params.judgeRuns), previousPaused: getPausedRun(), pausedWhole: false }
     : null;
   activeRun = tracked;
   const listeners: Array<(line: string) => void> = [];
@@ -262,6 +271,11 @@ export function runBenchmarkStream(params: BenchmarkRunRequest): LogEmitter {
         // les deux formes : le plan dit « id » (seed du run) ou « id@seed » (répétition)
         tracked.done.add(`${e.model}\t${e.test_id}`);
         if (e.options?.seed != null) tracked.done.add(`${e.model}\t${e.test_id}@${e.options.seed}`);
+        if (e.judge_pending) tracked.toJudge.add(`${e.model}\t${e.test_id}@${e.options?.seed}`);
+      } else if (e.event === 'test_judged' && !e.run_id) {
+        if (!e.judge_pending) tracked.toJudge.delete(`${e.model}\t${e.test_id}@${e.options?.seed}`);
+      } else if (e.event === 'run_judged') {
+        tracked.judgeRuns.delete(e.run_id);
       } else if (e.event === 'tests_skipped') for (const id of e.test_ids ?? []) tracked.skipped.add(`${e.model}\t${id}`);
       else if (e.event === 'error' && e.model && /introuvable/.test(e.message ?? '')) {
         for (const id of tracked.plan[e.model] ?? []) tracked.done.add(`${e.model}\t${id}`); // modèle supprimé

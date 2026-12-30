@@ -144,7 +144,7 @@ LLAMACPP_PREFIX = "llama.cpp/"
 # Fournisseurs « compatibles OpenAI » de la WebUI (Strata, LM Studio…, 20/12) : leurs modèles s'appellent
 # « <id du fournisseur>/<modèle> » ; adresse, nom et clé API sont relus dans les réglages de la WebUI
 # (webui/.data/settings.json, comme les options par défaut) — jamais en argument (lisible par tous avec `ps`).
-# Le juge reste dans Ollama, comme avec llama.cpp.
+# Pas de juge chez ces fournisseurs : Ollama ou llama.cpp seulement (voir Judge).
 
 # Conditions de mesure du moteur llama.cpp pour le modèle en cours ({"name", "version", "preset": réglages du
 # preset qui changent la vitesse : ctx-size, n-cpu-moe…}) ; None avec Ollama. Enregistré avec chaque test.
@@ -160,6 +160,7 @@ def with_conditions(entry: dict) -> dict:
     """Ajoute à une entrée de résultat les conditions de mesure : profil d'alimentation au moment du test et
     moteur — version d'Ollama, ou llama.cpp avec sa version et les réglages du preset (avant son émission) —
     et mémoire vive (memory_state())."""
+    entry["tested_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")  # voir merge_test()
     entry["power"] = power_state()
     entry["ram"] = RAM
     entry["ollama_version"] = None if BACKEND else OLLAMA_VERSION
@@ -174,7 +175,6 @@ def run_prompt(
     model: str,
     prompt: str,
     system: str = "",
-    force_cpu: bool = False,
     tools: list[dict] | None = None,
     images: list[str] | None = None,
     num_predict: int | None = None,
@@ -196,8 +196,6 @@ def run_prompt(
     if num_predict is not None:
         options["num_predict"] = num_predict
     options = {k: v for k, v in options.items() if v is not None}  # None = réglage du modèle
-    if force_cpu:
-        options["num_gpu"] = 0
 
     start = time.time()
     full_text_parts = []
@@ -356,6 +354,8 @@ def arg_matches(value, expected) -> bool:
             return False
     if isinstance(expected, list):
         return isinstance(value, list) and len(value) == len(expected) and all(arg_matches(v, e) for v, e in zip(value, expected))
+    if isinstance(expected, dict):
+        return isinstance(value, dict) and all(k in value and arg_matches(value[k], e) for k, e in expected.items())
     got = normalize_rag(str(value)).strip()
     for variant in (v.strip() for v in str(expected).split("|")):
         if variant.startswith("~") and normalize_rag(variant[1:]) in got:
@@ -605,52 +605,150 @@ def score_rules_only(response: str, rules: list[str]) -> tuple[int, str, str]:
     score = max(1, round(5 * len(found) / len(rules))) if rules else 3
     return score, f"trouvé : {', '.join(found)}" if found else "", f"manque : {', '.join(missing)}" if missing else ""
 
-def score_with_judge(
-    client: OllamaClient,
-    judge_model: str,
-    prompt: str,
-    response: str,
-    criteria: str,
-    expected_answer: str | None = None,
-) -> dict:
-    # expected_answer sert notamment aux tests "vision" (voir load_test_images) :
-    # le juge n'est volontairement PAS multimodal (voir la note sur benchmark-judge
-    # plus haut dans le fichier), donc il ne voit jamais l'image — seulement le
-    # texte produit par le modèle testé. On compense en donnant au juge une
-    # réponse type à comparer, plutôt que de compter uniquement sur judge_criteria.
-    expected_block = f"\n\nEXPECTED ANSWER (compare the response against this, some variation in wording is fine):\n{expected_answer}" if expected_answer else ""
+# Tests vérifiés exactement, sans juge (30/12) — un juge compte mal et ne refait pas les calculs :
+#   expected_json      {clé: valeur} : la réponse finit par un objet JSON ; mêmes comparaisons que expected_args
+#                      (« a|b », « ~mot », nombres exacts, listes, objets, null)
+#   expected_patterns  [{name, pattern, absent?}] : expressions régulières (syntaxe Python, ^ et $ par ligne) à trouver
+#                      dans la réponse, ou à ne pas y trouver
+def last_json_object(text: str) -> dict | None:
+    """Dernier objet JSON complet du texte (le raisonnement qui précède peut contenir des accolades)."""
+    decoder, found, i = json.JSONDecoder(strict=False), None, text.find("{")
+    while i >= 0:
+        try:
+            value, end = decoder.raw_decode(text, i)
+            found = value if isinstance(value, dict) else found
+        except ValueError:
+            end = i + 1
+        i = text.find("{", end)
+    return found
 
-    judge_prompt = f"""TEST PROMPT:
-{prompt}
+def score_exact(response: str, test: dict) -> tuple[int, str, str]:
+    """1 + 4 × part des vérifications justes, arrondi vers le bas : 5 seulement si tout est juste."""
+    if test.get("expected_json"):
+        answer = last_json_object(response)
+        if answer is None:
+            return 1, "", "pas d'objet JSON lisible dans la réponse"
+        ok, bad = args_report(answer, test["expected_json"])
+    else:
+        # réponses de quelques lignes attendues : au-delà (modèle qui tourne en boucle), les regex prendraient des secondes
+        text, ok, bad = response.replace("\r\n", "\n")[:6000], [], []
+        for p in test["expected_patterns"]:
+            hit = re.search(p["pattern"], text, re.MULTILINE) is not None
+            (ok if hit != bool(p.get("absent")) else bad).append(p["name"])
+    return (1 + 4 * len(ok) // (len(ok) + len(bad)), f"juste : {', '.join(ok)}" if ok else "",
+            f"faux : {', '.join(bad)}" if bad else "")
+
+class Judge:
+    """Le juge et son moteur : modèle d'Ollama, ou preset de llama-server (« llama.cpp/<preset> »). Il note les
+    réponses d'un modèle APRÈS ses tests (30/12) : il a alors la carte graphique pour lui, ce qui permet un juge bien
+    meilleur que l'ancien (qwen2.5:3b sur le CPU, qui mettait 4/5 à 71 % des réponses), et il ne fausse plus les
+    vitesses mesurées. `free_gpu` : libère la carte graphique avant de le charger."""
+
+    def __init__(self, name: str, client: "OllamaClient | LlamaCppClient", free_gpu=lambda: None):
+        self.name, self.client, self.free_gpu = name, client, free_gpu
+        self.target = name.removeprefix(client.prefix) if isinstance(client, LlamaCppClient) else name
+        self.think = None
+
+    def prepare(self) -> None:
+        self.free_gpu()
+        # réflexion coupée si le modèle en a une : elle mangerait la limite de tokens du JSON, pour une note par test
+        # dix fois plus longue
+        self.think = False if "thinking" in self.client.capabilities(self.target) else None
+
+    def release(self) -> None:
+        """Rend la carte graphique au modèle testé suivant."""
+        try:
+            if isinstance(self.client, LlamaCppClient):
+                self.client.unload_all()
+            else:
+                self.client.unload(self.target)
+        except Exception:
+            pass  # moteur injoignable : rien à libérer
+
+    def score(self, test: dict, response: str) -> dict:
+        """{score, strengths, weaknesses}. Lève une exception si le juge ne répond pas ou pas en JSON valide : la
+        réponse reste « à noter », jamais une note inventée (avant le 30/12, une erreur du juge valait 3/5)."""
+        # expected_answer sert notamment aux tests « vision » : le juge ne voit jamais l'image, seulement le texte du
+        # modèle testé. On compense avec une réponse type à comparer.
+        expected = test.get("expected_answer")
+        expected_block = (f"\n\nEXPECTED ANSWER (compare the response against this, some variation in wording is fine):\n{expected}"
+                          if expected else "")
+        prompt = f"""TEST PROMPT:
+{test["prompt"]}
 
 MODEL RESPONSE:
 {response}
 
 EVALUATION CRITERIA:
-{criteria}{expected_block}
+{test["checks"]["judge_criteria"]}{expected_block}
 
 Evaluate and return the JSON object."""
+        for attempt in (0, 1):
+            # second essai un peu aléatoire : à température 0, il redonnerait la même réponse illisible
+            options = JUDGE_OPTIONS if attempt == 0 else {**JUDGE_OPTIONS, "temperature": 0.4}
+            raw = run_prompt(self.client, self.target, prompt, system=JUDGE_SYSTEM, num_predict=400,
+                             options=options, think=self.think)["response"]
+            try:
+                return parse_judgment(raw)
+            except ValueError:
+                if attempt:
+                    raise
+        raise AssertionError  # jamais atteint
 
+def parse_judgment(raw: str) -> dict:
+    raw = re.sub(r"<think>.*?</think>|```json|```", "", raw, flags=re.DOTALL).strip()
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end < start:
+        raise ValueError("le juge n'a pas répondu en JSON")
     try:
-        # Le juge ne doit sortir qu'un petit JSON (score + 2 phrases) — un plafond bas
-        # évite qu'un modèle "thinking" (bloc <think> avant le JSON, voir nettoyage
-        # plus bas) ne génère indéfiniment, surtout en CPU forcé (~5 tok/s observé).
-        result = run_prompt(client, judge_model, judge_prompt, system=JUDGE_SYSTEM, force_cpu=True, num_predict=400, options=JUDGE_OPTIONS)
-        raw = result["response"].strip()
-        # Qwen3 (et d'autres modèles "thinking") peuvent émettre un bloc de
-        # raisonnement AVANT le JSON, malgré la consigne du JUDGE_SYSTEM.
-        # On le retire en premier, avant de nettoyer d'éventuels backticks
-        # markdown, sinon json.loads() plante sur le texte parasite.
-        raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
-        raw = re.sub(r"```json|```", "", raw).strip()
-        parsed = json.loads(raw)
-        return {
-            "score": max(1, min(5, int(parsed.get("score", 3)))),
-            "strengths": parsed.get("strengths", ""),
-            "weaknesses": parsed.get("weaknesses", "")
-        }
+        parsed = json.loads(raw[start:end + 1], strict=False)  # strict : retours à la ligne tolérés dans les phrases
+        score = int(parsed["score"])
+    except (ValueError, KeyError, TypeError) as e:
+        raise ValueError(f"réponse du juge illisible ({e})") from e
+    if not 1 <= score <= 5:  # vu avec qwen2.5:3b : 10, ramené à 5/5 pour une réponse fausse
+        raise ValueError(f"note du juge hors de 1 à 5 ({score})")
+    # « none » = rien à dire : vide, plutôt qu'affiché tel quel
+    text = lambda key: "" if str(parsed.get(key) or "").strip(" .'").lower() == "none" else str(parsed.get(key) or "")
+    return {"score": score, "strengths": text("strengths"), "weaknesses": text("weaknesses")}
+
+def judge_tests(judge: Judge, entries: list[dict], on_judged, notify) -> int:
+    """Note les réponses `entries` (modifiées sur place). La note du test est celle du juge : les mots-clés
+    (`rule_score`) restent enregistrés à titre indicatif, ils donnaient 5/5 à une énigme fausse parce qu'elle citait les
+    bons prénoms. Renvoie le nombre de réponses restées à noter."""
+    if not entries:
+        return 0
+    failed = 0
+    try:
+        with CONTROL.interruptible():
+            judge.prepare()
     except Exception as e:
-        return {"score": 3, "strengths": "", "weaknesses": f"Erreur juge : {e}"}
+        notify(f"Juge {judge.name} indisponible ({e}) : {len(entries)} réponse(s) à noter plus tard (onglet Runs)")
+        return len(entries)
+    tests = {t["id"]: t for t in all_tests()}
+    for i, entry in enumerate(entries):
+        test = tests.get(entry["test_id"])
+        if test is None:  # test supprimé de la banque depuis : plus de critères pour le noter
+            failed += 1
+            continue
+        try:
+            with CONTROL.interruptible():
+                judgment = judge.score(test, entry["response"])
+        except Exception as e:
+            failed += 1
+            entry["weaknesses"] = f"Erreur juge : {e}" if entry.get("judge_pending") else entry["weaknesses"]
+            on_judged(entry)
+            if failed >= 3 and failed == i + 1:  # aucune note obtenue : le juge ne marche pas, inutile d'insister
+                failed = len(entries)
+                break
+            continue
+        entry.pop("judge_pending", None)
+        entry.update(score=judgment["score"], judge_score=judgment["score"], judge_model=judge.name,
+                     strengths=judgment["strengths"], weaknesses=judgment["weaknesses"])
+        on_judged(entry)
+    judge.release()
+    if failed:
+        notify(f"{failed} réponse(s) non notée(s) par le juge : à noter plus tard (onglet Runs)")
+    return failed
 
 # ─── Détection du type de modèle ─────────────────────────────────────────────
 
@@ -764,6 +862,10 @@ def build_manifest(models: list[str] | None = None) -> dict:
 # Un objet JSON par ligne (flush immédiat), pensé pour un process parent (Nitro)
 # plutôt qu'un terminal — voir build_manifest() pour le pendant statique
 # (catégories/tests) consommé au chargement de l'UI, avant le lancement d'un run.
+
+def without_response(entry: dict) -> dict:
+    """Entrée sans la réponse entière (jusqu'à des milliers de tokens) : événements et comparatif n'en ont pas besoin."""
+    return {k: v for k, v in entry.items() if k != "response"}
 
 def emit_json(event: dict) -> None:
     print(json.dumps(event, ensure_ascii=False), flush=True)
@@ -933,6 +1035,7 @@ def run_thinking_test(client: OllamaClient, model: str, test: dict) -> dict:
         "prompt_eval_sec": run["prompt_eval_sec"],
         "prompt_tokens": run["prompt_tokens"],
         "response_preview": response[:300] + "..." if len(response) > 300 else response,
+        "response": response,
         "options": think_options,
         # détail des deux passages, pour un affichage dédié plus tard
         "think_compare": {"with": with_think, "without": without_think, "time_limit_sec": THINKING_TIME_LIMIT_SEC},
@@ -962,12 +1065,11 @@ def latency_summary(tests: list[dict]) -> tuple[float | None, float | None]:
     median = ttfts[mid] if len(ttfts) % 2 else (ttfts[mid - 1] + ttfts[mid]) / 2
     return js_round(median, 3), load_max  # arrondi de Math.round : même valeur que la WebUI
 
-def prepare_llamacpp(client: LlamaCppClient, judge_client: OllamaClient | None, preset: str, tests: list[dict],
+def prepare_llamacpp(client: LlamaCppClient, ollama: OllamaClient | None, preset: str, tests: list[dict],
                      model: str, stream_json: bool) -> dict:
     """Avant de tester un preset llama.cpp :
     - décharge les modèles qu'Ollama garde sur la carte graphique (4 Go : le preset a besoin de toute la
-      place, et n8n/AnythingLLM peuvent avoir laissé gemma4 chargé 30 min). Le juge n'est pas concerné :
-      il tourne sur le CPU (num_gpu 0) ;
+      place, et n8n/AnythingLLM peuvent avoir laissé gemma4 chargé 30 min) ;
     - charge le preset et relève ses conditions de mesure (version de llama.cpp, ctx-size, n-cpu-moe…) ;
     - retrouve le même modèle dans Ollama, s'il existe : le preset pointe vers un blob d'Ollama (dossier
       monté en /ollama), même fichier = même modèle. Sert à afficher les deux résultats côte à côte.
@@ -980,11 +1082,11 @@ def prepare_llamacpp(client: LlamaCppClient, judge_client: OllamaClient | None, 
 
     cloud = getattr(client, "cloud", False)
     # service en ligne : il ne prend rien sur la carte graphique, inutile de décharger Ollama
-    if judge_client and not cloud:
+    if ollama and not cloud:
         try:
-            for loaded in judge_client.loaded_models():
+            for loaded in ollama.loaded_models():
                 if loaded.get("size_vram"):
-                    judge_client.unload(loaded["name"])
+                    ollama.unload(loaded["name"])
                     notice(f"Ollama : {loaded['name']} déchargé de la carte graphique")
         except Exception as e:
             notice(f"Ollama injoignable pour libérer la carte graphique ({e})")
@@ -1014,10 +1116,10 @@ def prepare_llamacpp(client: LlamaCppClient, judge_client: OllamaClient | None, 
 
     twin = None
     blob = os.path.basename(client.model_file(preset) or "")
-    if judge_client and blob.startswith("sha256-"):
-        for info in judge_client.list_models():
+    if ollama and blob.startswith("sha256-"):
+        for info in ollama.list_models():
             try:
-                if judge_client.model_blob(info.name) == blob:
+                if ollama.model_blob(info.name) == blob:
                     twin = info.name
                     break
             except Exception:
@@ -1027,8 +1129,8 @@ def prepare_llamacpp(client: LlamaCppClient, judge_client: OllamaClient | None, 
 def benchmark_model(
     client: OllamaClient | LlamaCppClient,
     model: str,
-    judge_model: str | None = None,
-    judge_client: OllamaClient | None = None,
+    judge: Judge | None = None,
+    ollama: OllamaClient | None = None,
     verbose: bool = True,
     tests: list[dict] | None = None,
     stream_json: bool = False,
@@ -1063,7 +1165,7 @@ def benchmark_model(
     extra = None
     BACKEND = None  # run qui mélange les moteurs : rien ne doit rester du preset llama.cpp précédent
     if llamacpp:
-        extra = prepare_llamacpp(client, judge_client, target, tests, model, stream_json)
+        extra = prepare_llamacpp(client, ollama, target, tests, model, stream_json)
         BACKEND = extra["backend"]
 
     # Un test de vision envoyé à un modèle qui ne voit pas (ou d'appel d'outils à un modèle sans « tools »)
@@ -1085,6 +1187,7 @@ def benchmark_model(
             else:
                 print(f"  ⚠  {len(skipped)} test(s) ignoré(s) (capacité absente) : {', '.join(skipped)}")
 
+    judge_model = judge.name if judge else None
     if stream_json:
         emit_json({
             "event": "model_start",
@@ -1113,156 +1216,173 @@ def benchmark_model(
     # seed propre à un test (répétition, « id@seed ») : RUN_OPTIONS la porte le temps du test, et chaque entrée
     # de résultat l'enregistre dans ses `options` (dict(RUN_OPTIONS)) ; remise à celle du run après la boucle
     base_seed = RUN_OPTIONS["seed"]
-    for test in tests:
-        RUN_OPTIONS["seed"] = test.get("_seed", base_seed)
-        if verbose:
-            seed = f" (seed {test['_seed']})" if "_seed" in test else ""
-            print(f"  [{test['id']}]{seed} {test['label']}... ", end="", flush=True)
-
-        expected_tool = test.get("expected_tool")
-        # test d'outils, y compris sans outil attendu (« expect_no_call ») ou à plusieurs appels (« expected_calls »)
-        tool_test = bool(expected_tool or test.get("expect_no_call") or test.get("expected_calls") or test.get("expected_chain"))
-
-        if test_category(test) == "thinking":
-            with CONTROL.interruptible():
-                entry = run_thinking_test(client, target, test)
-            if not entry.get("error"):
-                total_tokens += entry["tokens"]
-                total_time += entry["elapsed_sec"]
+    stopped = False
+    try:
+        for test in tests:
+            RUN_OPTIONS["seed"] = test.get("_seed", base_seed)
             if verbose:
-                print(f"{entry['score']}/5 — {entry['strengths'] or entry['weaknesses']}")
-            record(entry)
-            if stream_json:
-                emit_json({"event": "test_result", "model": model, **entry})
-            continue
+                seed = f" (seed {test['_seed']})" if "_seed" in test else ""
+                print(f"  [{test['id']}]{seed} {test['label']}... ", end="", flush=True)
 
-        try:
-            with CONTROL.interruptible():
-                if test.get("expected_chain"):
-                    run = run_tool_chain(client, target, test)
-                else:
-                    run = run_prompt(client, target, test["prompt"], tools=test.get("tools"), images=load_test_images(test),
-                                     system=rag_system(test) if test_category(test) in RAG_CATEGORIES else "")
-        except Exception as e:
-            if verbose:
-                print(f"ERREUR ({e})")
-            message = f"Erreur : {e}"
-            if "out of memory" in str(e).lower():
-                if test.get("images"):
-                    # vu le 17/11 sur les tests de vision : l'encodage de l'image demande de la mémoire GPU en
-                    # plus du modèle déjà chargé, et llama-server plante
-                    message += (" — mémoire GPU insuffisante (avec une image, l'encodeur vision en demande en plus "
-                                "du modèle) : décharger les autres modèles, ou réduire le contexte, puis relancer")
-                else:
-                    # vu le 26/11 sur inkling-2-mini (architecture inkling2_loop) : 0 couche sur le GPU, mais
-                    # llama.cpp y réserve quand même le tampon de calcul du traitement du prompt (8 Go demandés
-                    # pour 4 Go de VRAM) — le modèle ne démarre pas du tout, quel que soit le test
-                    size = re.search(r"buffer of size (\d+)", str(e))
-                    asked = f" ({int(size.group(1)) / 1024 ** 3:.1f} Go demandés d'un coup)" if size else ""
-                    message += (f" — mémoire GPU insuffisante au démarrage du modèle{asked} : le tampon de calcul "
-                                "ne tient pas sur la carte graphique ; réduire num_batch (taille des lots de "
-                                "traitement du prompt) ou le contexte dans les paramètres du modèle, puis relancer")
-            entry = error_entry(test, message)
-            record(entry)
-            if stream_json:
-                emit_json({"event": "test_result", "model": model, **entry})
-            continue
+            expected_tool = test.get("expected_tool")
+            # test d'outils, y compris sans outil attendu (« expect_no_call ») ou à plusieurs appels (« expected_calls »)
+            tool_test = bool(expected_tool or test.get("expect_no_call") or test.get("expected_calls") or test.get("expected_chain"))
 
-        # Réponse vide (hors tests d'appel d'outils, où l'appel remplace le texte) : jamais notée par les
-        # règles ni le juge — une règle « ne contient pas X » passe sur un texte vide, et le juge notait
-        # jusqu'à 4/5 une réponse absente.
-        if not tool_test and not run["response"].strip():
-            if run["done_reason"] == "length" and run["thinking_chars"]:
-                # Modèle à raisonnement coupé PENDANT sa réflexion : la limite de tokens compte aussi la
-                # réflexion (qwen3.5:4b : 4 742 caractères de réflexion, 0 de réponse, avec 1024 tokens max).
-                # Mesure invalide, pas un échec du modèle → erreur relançable avec une limite plus haute.
-                message = (f"Réflexion non terminée : {limit_reason(run, RUN_OPTIONS)} avant la réponse — "
-                           "augmenter « Tokens max » (ou le contexte) pour les modèles à raisonnement")
-                entry = error_entry(test, message, run)
-            else:
-                entry = {**error_entry(test, "Réponse vide", run), "error": False, "response_preview": ""}
-            if verbose:
-                print(entry["weaknesses"])
-            record(entry)
-            if stream_json:
-                emit_json({"event": "test_result", "model": model, **entry})
-            continue
-
-        total_tokens += run["tokens"]
-        total_time += run["elapsed_sec"]
-
-        response = run["response"]
-        checks = test["checks"]
-
-        if tool_test:
-            # Tests "tool_calling" : scorés sur l'appel d'outil, pas sur le texte
-            # (voir score_tool_test() — pas de rule_score/judge_score ici)
-            final_score, strengths, weaknesses = (score_tool_chain(run["tool_calls"], response, test, run["turns"])
-                                                  if test.get("expected_chain") else score_tool_test(run["tool_calls"], response, test))
-            rule_score = None
-            judge_result = None
-        elif test_category(test) in RAG_CATEGORIES:
-            # fidélité aux extraits, notée par règles seulement (voir score_rag())
-            final_score, strengths, weaknesses = score_rag(response, test)
-            rule_score = final_score
-            judge_result = None
-        elif test.get("rules_only"):
-            # faits exacts à relever dans une image : règles seules, sans juge (voir score_rules_only())
-            final_score, strengths, weaknesses = score_rules_only(response, checks["rules"])
-            rule_score = final_score
-            judge_result = None
-        else:
-            rule_score, missing = score_rules(response, checks["rules"])
-
-            judge_result = None
-            if judge_model:
+            if test_category(test) == "thinking":
                 with CONTROL.interruptible():
-                    judge_result = score_with_judge(
-                        judge_client or client,
-                        judge_model,
-                        test["prompt"],
-                        response,
-                        checks["judge_criteria"],
-                        expected_answer=test.get("expected_answer"),
-                    )
-                final_score = round(judge_result["score"] * 0.6 + rule_score * 0.4)
+                    entry = run_thinking_test(client, target, test)
+                if not entry.get("error"):
+                    total_tokens += entry["tokens"]
+                    total_time += entry["elapsed_sec"]
+                if verbose:
+                    print(f"{entry['score']}/5 — {entry['strengths'] or entry['weaknesses']}")
+                record(entry)
+                if stream_json:
+                    emit_json({"event": "test_result", "model": model, **without_response(entry)})
+                continue
+
+            try:
+                with CONTROL.interruptible():
+                    if test.get("expected_chain"):
+                        run = run_tool_chain(client, target, test)
+                    else:
+                        run = run_prompt(client, target, test["prompt"], tools=test.get("tools"), images=load_test_images(test),
+                                         system=rag_system(test) if test_category(test) in RAG_CATEGORIES else "")
+            except Exception as e:
+                if verbose:
+                    print(f"ERREUR ({e})")
+                message = f"Erreur : {e}"
+                if "out of memory" in str(e).lower():
+                    if test.get("images"):
+                        # vu le 17/11 sur les tests de vision : l'encodage de l'image demande de la mémoire GPU en
+                        # plus du modèle déjà chargé, et llama-server plante
+                        message += (" — mémoire GPU insuffisante (avec une image, l'encodeur vision en demande en plus "
+                                    "du modèle) : décharger les autres modèles, ou réduire le contexte, puis relancer")
+                    else:
+                        # vu le 26/11 sur inkling-2-mini (architecture inkling2_loop) : 0 couche sur le GPU, mais
+                        # llama.cpp y réserve quand même le tampon de calcul du traitement du prompt (8 Go demandés
+                        # pour 4 Go de VRAM) — le modèle ne démarre pas du tout, quel que soit le test
+                        size = re.search(r"buffer of size (\d+)", str(e))
+                        asked = f" ({int(size.group(1)) / 1024 ** 3:.1f} Go demandés d'un coup)" if size else ""
+                        message += (f" — mémoire GPU insuffisante au démarrage du modèle{asked} : le tampon de calcul "
+                                    "ne tient pas sur la carte graphique ; réduire num_batch (taille des lots de "
+                                    "traitement du prompt) ou le contexte dans les paramètres du modèle, puis relancer")
+                entry = error_entry(test, message)
+                record(entry)
+                if stream_json:
+                    emit_json({"event": "test_result", "model": model, **without_response(entry)})
+                continue
+
+            # Réponse vide (hors tests d'appel d'outils, où l'appel remplace le texte) : jamais notée par les
+            # règles ni le juge — une règle « ne contient pas X » passe sur un texte vide, et le juge notait
+            # jusqu'à 4/5 une réponse absente.
+            if not tool_test and not run["response"].strip():
+                if run["done_reason"] == "length" and run["thinking_chars"]:
+                    # Modèle à raisonnement coupé PENDANT sa réflexion : la limite de tokens compte aussi la
+                    # réflexion (qwen3.5:4b : 4 742 caractères de réflexion, 0 de réponse, avec 1024 tokens max).
+                    # Mesure invalide, pas un échec du modèle → erreur relançable avec une limite plus haute.
+                    message = (f"Réflexion non terminée : {limit_reason(run, RUN_OPTIONS)} avant la réponse — "
+                               "augmenter « Tokens max » (ou le contexte) pour les modèles à raisonnement")
+                    entry = error_entry(test, message, run)
+                else:
+                    entry = {**error_entry(test, "Réponse vide", run), "error": False, "response_preview": ""}
+                if verbose:
+                    print(entry["weaknesses"])
+                record(entry)
+                if stream_json:
+                    emit_json({"event": "test_result", "model": model, **without_response(entry)})
+                continue
+
+            total_tokens += run["tokens"]
+            total_time += run["elapsed_sec"]
+
+            response = run["response"]
+            checks = test["checks"]
+
+            if tool_test:
+                # Tests "tool_calling" : scorés sur l'appel d'outil, pas sur le texte
+                # (voir score_tool_test() — pas de rule_score/judge_score ici)
+                final_score, strengths, weaknesses = (score_tool_chain(run["tool_calls"], response, test, run["turns"])
+                                                      if test.get("expected_chain") else score_tool_test(run["tool_calls"], response, test))
+                rule_score = None
+            elif test_category(test) in RAG_CATEGORIES:
+                # fidélité aux extraits, notée par règles seulement (voir score_rag())
+                final_score, strengths, weaknesses = score_rag(response, test)
+                rule_score = final_score
+            elif test.get("expected_json") or test.get("expected_patterns"):
+                final_score, strengths, weaknesses = score_exact(response, test)
+                rule_score = final_score
+            elif test.get("rules_only"):
+                # faits exacts à relever dans une image : règles seules, sans juge (voir score_rules_only())
+                final_score, strengths, weaknesses = score_rules_only(response, checks["rules"])
+                rule_score = final_score
             else:
-                final_score = rule_score
-            strengths = judge_result["strengths"] if judge_result else ""
-            weaknesses = judge_result["weaknesses"] if judge_result else ", ".join(missing) if missing else ""
+                rule_score, missing = score_rules(response, checks["rules"])
 
-        if verbose:
-            stars = "★" * final_score + "☆" * (5 - final_score)
-            print(f"{stars} ({run['tokens_per_sec']} t/s)")
+                final_score = rule_score  # provisoire si un juge passe ensuite (`judge_pending`)
+                strengths, weaknesses = "", ", ".join(missing)
 
-        test_entry = {
-            "test_id": test["id"],
-            "label": test["label"],
-            "category": next((k for k, v in TESTS.items() if any(t["id"] == test["id"] for t in v)), "unknown"),
-            "score": final_score,
-            "rule_score": rule_score,
-            "judge_score": judge_result["score"] if judge_result else None,
-            "strengths": strengths,
-            "weaknesses": weaknesses,
-            "tokens": run["tokens"],
-            "tokens_per_sec": run["tokens_per_sec"],
-            "elapsed_sec": run["elapsed_sec"],
-            "ttft_sec": run["ttft_sec"],
-            "load_sec": run["load_sec"],
-            "prompt_eval_sec": run["prompt_eval_sec"],
-            "prompt_tokens": run["prompt_tokens"],
-            "response_preview": response[:300] + "..." if len(response) > 300 else response,
-            # réglages avec lesquels CE test a été passé : le comparatif (leaderboard.json) fusionne des
-            # tests de runs différents, chaque test doit donc porter les siens
-            "options": dict(RUN_OPTIONS),
-        }
-        record(test_entry)
-        if stream_json:
-            emit_json({"event": "test_result", "model": model, **test_entry})
+            to_judge = judge is not None and rule_score is not None and test_category(test) not in RAG_CATEGORIES \
+                and not any(test.get(k) for k in ("rules_only", "expected_json", "expected_patterns"))
+            if verbose:
+                stars = "★" * final_score + "☆" * (5 - final_score)
+                print(f"{'réponse à noter' if to_judge else stars} ({run['tokens_per_sec']} t/s)")
 
+            test_entry = {
+                "test_id": test["id"],
+                "label": test["label"],
+                "category": next((k for k, v in TESTS.items() if any(t["id"] == test["id"] for t in v)), "unknown"),
+                "score": final_score,
+                "rule_score": rule_score,
+                "judge_score": None,
+                "strengths": strengths,
+                "weaknesses": weaknesses,
+                "tokens": run["tokens"],
+                "tokens_per_sec": run["tokens_per_sec"],
+                "elapsed_sec": run["elapsed_sec"],
+                "ttft_sec": run["ttft_sec"],
+                "load_sec": run["load_sec"],
+                "prompt_eval_sec": run["prompt_eval_sec"],
+                "prompt_tokens": run["prompt_tokens"],
+                "response_preview": response[:300] + "..." if len(response) > 300 else response,
+                "response": response,  # entière dans le run (à noter, ou à renoter avec un autre juge) ; pas au comparatif
+                # réglages avec lesquels CE test a été passé : le comparatif (leaderboard.json) fusionne des
+                # tests de runs différents, chaque test doit donc porter les siens
+                "options": dict(RUN_OPTIONS),
+            }
+            if to_judge:
+                test_entry["judge_pending"] = True
+            record(test_entry)
+            if stream_json:
+                emit_json({"event": "test_result", "model": model, **without_response(test_entry)})
+    except ModelStopped:
+        stopped = True  # arrêté depuis la WebUI : ses réponses déjà reçues sont notées, puis on passe au suivant
     RUN_OPTIONS["seed"] = base_seed
+
+    pending = [r for r in results if r.get("judge_pending")]
+    if judge and pending:
+        # plus rien à abandonner : « Annuler » ou « Pause » sur ce modèle attendent la fin de sa notation
+        CONTROL.current = None
+        if stream_json:
+            emit_json({"event": "judge_start", "model": model, "judge_model": judge_model, "count": len(pending)})
+        else:
+            print(f"  Notation de {len(pending)} réponse(s) par {judge_model}…", flush=True)
+
+        def on_judged(entry: dict) -> None:
+            if on_progress:
+                on_progress(model_summary(model, detected_types, judge_model, results, total_tokens, total_time, extra))
+            if stream_json:
+                emit_json({"event": "test_judged", "model": model, **without_response(entry)})
+            elif verbose:
+                print(f"  [{entry['test_id']}] {'à noter' if entry.get('judge_pending') else str(entry['score']) + '/5'} — {entry['weaknesses']}")
+
+        judge_tests(judge, pending, on_judged, lambda message: emit_json({"event": "notice", "judge": True, "model": model, "message": message})
+                    if stream_json else print(f"  ⚠  {message}"))
     summary = model_summary(model, detected_types, judge_model, results, total_tokens, total_time, extra)
     BACKEND = None
+    if stopped:
+        summary["_stopped"] = True  # lu et retiré par main()
+        return summary
     if stream_json:
         emit_json({"event": "model_done", **{k: summary[k] for k in (
             "model", "avg_score", "avg_tokens_per_sec", "median_ttft_sec", "load_sec", "total_tests", "verdict")}})
@@ -1276,7 +1396,8 @@ def model_summary(model: str, detected_types: list[str], judge_model: str | None
     """Résultat d'un modèle (moyennes, verdict, tests), complet ou partiel (run en cours)."""
     # Tests en erreur (plantage, réflexion coupée…) exclus de la moyenne : ce ne sont pas des mauvaises
     # réponses mais des mesures manquantes, à relancer
-    scored = [r for r in results if not r.get("error")]
+    # Réponses en attente du juge : exclues aussi, leur note n'est que provisoire
+    scored = [r for r in results if not r.get("error") and not r.get("judge_pending")]
     avg_score = round(sum(r["score"] for r in scored) / len(scored), 2) if scored else 0
     ttft_med, load_max = latency_summary(results)
     score_map = {5: "Excellent", 4: "Bon", 3: "Passable", 2: "Insuffisant", 1: "Inutilisable"}
@@ -1291,29 +1412,69 @@ def model_summary(model: str, detected_types: list[str], judge_model: str | None
         "median_ttft_sec": ttft_med,
         "load_sec": load_max,
         "total_tests": len(results),
-        "verdict": score_map.get(round(avg_score), "Passable") if scored else "En erreur",
+        "verdict": score_map.get(round(avg_score), "Passable") if scored else "À noter" if any(r.get("judge_pending") for r in results) else "En erreur",
         **(extra or {}),  # llama.cpp : moteur et modèle jumeau dans Ollama (voir prepare_llamacpp())
         "tests": list(results),
     }
 
 # ─── Export JSON ─────────────────────────────────────────────────────────────
 
+def write_json(path: str, data) -> None:
+    """Écrit à côté puis renomme : un lecteur (la WebUI), ou une coupure, ne voit jamais un fichier à moitié écrit."""
+    temporary = f"{path}.{os.getpid()}.tmp"
+    with open(temporary, "w", encoding="utf-8") as f:
+        f.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    os.replace(temporary, path)
+
+def judge_run_file(path: str, judge: Judge, everything: bool, stream_json: bool) -> None:
+    """Note les réponses en attente d'un run enregistré (arrêté avant sa notation, juge en panne…), ou toutes avec
+    `everything` (changement de juge) — sans relancer les modèles. Les runs d'avant le 30/12 ne gardaient que les 300
+    premiers caractères des réponses : rien à y noter."""
+    run_id = os.path.basename(path).removesuffix(".json")
+    with open(path, encoding="utf-8") as f:
+        run = json.load(f)
+    todo = [(m, t) for m in run["models"] for t in m["tests"]
+            if t.get("response") and (t.get("judge_pending") or (everything and t.get("judge_score") is not None))]
+    if stream_json:
+        emit_json({"event": "judge_start", "model": None, "run_id": run_id, "judge_model": judge.name, "count": len(todo)})
+    else:
+        print(f"\n  {run_id} : {len(todo)} réponse(s) à noter par {judge.name}")
+
+    model_of = {id(t): m for m, t in todo}
+
+    def on_judged(entry: dict) -> None:
+        m = model_of[id(entry)]
+        scored = [t for t in m["tests"] if not is_error_test(t) and not t.get("judge_pending")]
+        m["avg_score"] = round(sum(t["score"] for t in scored) / len(scored), 2) if scored else 0
+        m["verdict"] = LEADERBOARD_VERDICTS.get(round(m["avg_score"]), "Passable") if scored else "À noter"
+        m["judge_model"] = judge.name
+        write_json(path, run)  # après chaque note : une coupure ne perd que la note en cours
+        if stream_json:
+            emit_json({"event": "test_judged", "model": m["model"], "run_id": run_id, **without_response(entry)})
+        else:
+            print(f"  [{m['model']} · {entry['test_id']}] {'à noter' if entry.get('judge_pending') else str(entry['score']) + '/5'} — {entry['weaknesses']}")
+
+    judge_tests(judge, [t for _, t in todo], on_judged,
+                lambda message: emit_json({"event": "notice", "judge": True, "model": None, "message": message}) if stream_json else print(f"  ⚠  {message}"))
+    if stream_json:
+        emit_json({"event": "run_judged", "run_id": run_id,
+                   "pending": sum(bool(t.get("judge_pending")) for m in run["models"] for t in m["tests"])})
+
 def save_results(all_results: list[dict], output_path: str = "benchmark_results.json", quiet: bool = False):
     # Recrée le dossier s'il a disparu pendant le run (ex. `git rm` de results/ : git supprime
     # aussi le dossier devenu vide) — sinon des heures de tests sont perdues au moment d'écrire.
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump({
-            "generated_at": datetime.now().isoformat(),
-            "ollama_host": OllamaClient().base_url,
-            # moteur des modèles testés (le juge est toujours dans Ollama) ; détail par modèle et par test
-            "backend": run_backend(all_results),
-            "options": RUN_OPTIONS,
-            "power": power_state(),  # au moment de l'enregistrement ; le détail est dans chaque test
-            "ollama_version": OLLAMA_VERSION,
-            "ram": RAM,
-            "models": all_results
-        }, f, ensure_ascii=False, indent=2)
+    write_json(output_path, {
+        "generated_at": datetime.now().isoformat(),
+        "ollama_host": OllamaClient().base_url,
+        # moteur des modèles testés (celui du juge est dans son nom, judge_model) ; détail par modèle et par test
+        "backend": run_backend(all_results),
+        "options": RUN_OPTIONS,
+        "power": power_state(),  # au moment de l'enregistrement ; le détail est dans chaque test
+        "ollama_version": OLLAMA_VERSION,
+        "ram": RAM,
+        "models": all_results
+    })
     if not quiet:
         print(f"\n  Résultats sauvegardés : {output_path}")
 
@@ -1347,14 +1508,21 @@ def merge_test(existing: dict | None, incoming: dict) -> dict:
     """Répétitions (même test, autre seed) : le comparatif garde un échantillon par seed (`samples`, seulement à
     partir de deux) et la note du test devient leur moyenne ; le reste de l'entrée (réponse, vitesse…) est celui du
     dernier passage. Même seed = passage refait, il remplace l'ancien. Réglages différents (hors seed) ou seed
-    aléatoire (null) : les anciens échantillons ne se comparent plus, le nouveau passage remplace tout."""
+    aléatoire (null) : les anciens échantillons ne se comparent plus, le nouveau passage remplace tout.
+    Test plus ancien que celui du comparatif (`tested_at` : un vieux run noté ou renoté après coup) : il n'y ajoute que
+    son échantillon, ou rien."""
+    incoming = without_response(incoming)
     sample = sample_of(incoming)
+    older = bool(existing and (existing.get("tested_at") or "") > (incoming.get("tested_at") or ""))
+    if older and (options_key(existing) != options_key(incoming)
+                  or None in (sample["seed"], sample_of(existing)["seed"]) or sample["seed"] == sample_of(existing)["seed"]):
+        return existing
     samples = []
     if existing and sample["seed"] is not None and options_key(existing) == options_key(incoming):
         samples = [s for s in existing.get("samples") or [sample_of(existing)]
                    if s["seed"] is not None and s["seed"] != sample["seed"]]
     samples = sorted(samples + [sample], key=lambda s: s["seed"] if s["seed"] is not None else -1)
-    merged = {k: v for k, v in incoming.items() if k != "samples"}
+    merged = {k: v for k, v in (existing if older else incoming).items() if k != "samples"}
     if len(samples) > 1:
         merged["score"] = js_round(sum(s["score"] for s in samples) / len(samples), 2)
         merged["samples"] = samples
@@ -1363,13 +1531,13 @@ def merge_test(existing: dict | None, incoming: dict) -> dict:
 def merge_model_result(existing: dict | None, incoming: dict) -> dict:
     """Fusion au niveau du test : un test déjà présent (même test_id) est fusionné (merge_test() : remplacé, ou
     échantillon de plus si c'est une répétition avec une autre seed), un test inédit ajouté, les autres gardés.
-    Les tests en erreur n'entrent pas (mesures manquantes, pas des 0/5)."""
+    Les tests en erreur n'entrent pas (mesures manquantes, pas des 0/5), ni ceux que le juge n'a pas encore notés."""
     tests_by_id: dict[str, dict] = {}
     for t in (existing or {}).get("tests", []):
         if not is_error_test(t):
             tests_by_id[t["test_id"]] = t
     for t in incoming["tests"]:
-        if not is_error_test(t):
+        if not is_error_test(t) and not t.get("judge_pending"):
             tests_by_id[t["test_id"]] = merge_test(tests_by_id.get(t["test_id"]), t)
     tests = list(tests_by_id.values())
     total = len(tests)
@@ -1406,11 +1574,7 @@ def sync_leaderboard(all_results: list[dict]) -> None:
         merged = merge_model_result(leaderboard.get(result["model"]), result)
         if merged["total_tests"]:  # que des erreurs : pas d'entrée vide
             leaderboard[result["model"]] = merged
-    # écrit à côté puis renommé : la WebUI peut lire le fichier à tout moment (même chose dans writeLeaderboard())
-    temporary = f"{LEADERBOARD_PATH}.{os.getpid()}.tmp"
-    with open(temporary, "w", encoding="utf-8") as f:
-        f.write(json.dumps(leaderboard, ensure_ascii=False, indent=2) + "\n")
-    os.replace(temporary, LEADERBOARD_PATH)
+    write_json(LEADERBOARD_PATH, leaderboard)
 
 def webui_benchmark_settings() -> tuple[dict, str | None]:
     """(options de génération, juge) enregistrés dans Paramétrage → Benchmark ; ({}, None) sans fichier."""
@@ -1481,7 +1645,10 @@ Exemples :
     if defaults["num_predict"] is None:
         defaults["num_predict"] = DEFAULT_NUM_PREDICT
     shown = lambda key: "model" if defaults[key] is None else defaults[key]  # noqa: E731
-    parser.add_argument("--judge", default=default_judge, help=f"Modèle juge (défaut : {default_judge})")
+    parser.add_argument("--judge", default=default_judge, help=f"Modèle juge : modèle d'Ollama, ou « llama.cpp/<preset> » (défaut : {default_judge})")
+    parser.add_argument("--judge-runs", nargs="+", metavar="RUN", help="Note d'abord les réponses en attente de ces runs enregistrés "
+                        "(nom dans results/, ou chemin), sans relancer leurs modèles ; seul ou avec --models/--plan")
+    parser.add_argument("--rejudge", action="store_true", help="Avec --judge-runs : renote aussi les réponses déjà notées (changement de juge)")
     parser.add_argument("--no-judge", action="store_true", help="Désactive le juge LLM (scoring par règles uniquement)")
     parser.add_argument("--tests", help="IDs de tests à lancer, séparés par des virgules (défaut : tous)")
     parser.add_argument("--output", help="Fichier JSON de sortie (défaut : benchmark_tool/results/run_<date>.json, "
@@ -1498,7 +1665,7 @@ Exemples :
     parser.add_argument("--host", default=DEFAULT_HOST, help=f"URL du serveur Ollama (défaut : {DEFAULT_HOST})")
     parser.add_argument("--backend", choices=["ollama", "llamacpp"], default="ollama",
                         help="Moteur des modèles testés : ollama (défaut) ou llamacpp (presets de llama-server, "
-                             "--models = noms des presets) ; le juge reste dans Ollama")
+                             "--models = noms des presets) ; le juge, lui, est choisi par --judge")
     parser.add_argument("--llamacpp-host", default=DEFAULT_LLAMACPP_HOST,
                         help=f"URL de llama-server avec --backend llamacpp (défaut : {DEFAULT_LLAMACPP_HOST})")
     # Options de génération des modèles testés (voir RUN_OPTIONS) — « model » = ne pas imposer de valeur,
@@ -1549,7 +1716,7 @@ Exemples :
     # `ollama` : toujours là, pour le juge (et, par défaut, les modèles testés) ; `llamacpp` : llama-server, ouvert
     # si --backend llamacpp ou si un modèle porte le préfixe « llama.cpp/ » (liste mixte de la WebUI : chaque
     # modèle a son moteur) ; `client` : moteur par défaut (--list-models, en-tête)
-    use_llamacpp = args.backend == "llamacpp" or any(m.startswith(LLAMACPP_PREFIX) for m in (args.models or []))
+    use_llamacpp = args.backend == "llamacpp" or any(m.startswith(LLAMACPP_PREFIX) for m in [*(args.models or []), args.judge or ""])
     # serveurs compatibles OpenAI : ouverts seulement si un modèle porte le préfixe de l'un d'eux
     openai_providers = webui_openai_providers()
     def openai_id(model: str) -> str | None:
@@ -1580,26 +1747,59 @@ Exemples :
                 print("Aucun modèle trouvé ou Ollama non démarré.")
             return
 
-        if not args.models:
+        if not args.models and not args.judge_runs:
             parser.print_help()
             return
 
         if not args.stream_json:
             print(f"\nOllama Benchmark — {datetime.now().strftime('%d/%m/%Y %H:%M')}")
-            print(f"Hôte : {args.llamacpp_host} (llama.cpp {client.version() or '?'}), juge sur {args.host}"
+            print(f"Hôte : {args.llamacpp_host} (llama.cpp {client.version() or '?'})"
                   if args.backend == "llamacpp" else f"Hôte : {args.host}")
 
-        if args.judge and not model_exists(ollama, args.judge):
-            if args.stream_json:
-                emit_json({"event": "error", "model": None, "message": f"Juge '{args.judge}' introuvable — scoring par règles uniquement"})
-            elif args.judge == DEFAULT_JUDGE:
-                print(f"\n  ⚠  Juge par défaut '{DEFAULT_JUDGE}' introuvable.")
-                print(f"     Crée-le avec : ollama create benchmark-judge -f Modelfile.judge")
-                print(f"     Ou précise un autre juge : --judge <modèle>")
-                print(f"     Le benchmark continuera avec le scoring par règles uniquement.\n")
-            else:
-                print(f"\n  ⚠  Juge '{args.judge}' introuvable — scoring par règles uniquement.\n")
-            args.judge = None
+        def free_gpu() -> None:
+            """Avant le juge : décharge ce que tous les moteurs gardent sur la carte graphique (sauf le juge lui-même)."""
+            for loaded in ollama.loaded_models():
+                if loaded.get("size_vram") and loaded["name"] != args.judge:
+                    ollama.unload(loaded["name"])
+            if llamacpp is not None and not args.judge.startswith(LLAMACPP_PREFIX):
+                llamacpp.unload_all()  # un autre preset du même serveur est remplacé par le chargement du juge
+            for oc in openai_clients.values():
+                try:
+                    oc.unload_all()
+                except Exception:
+                    pass  # serveur injoignable : il n'occupe rien
+
+        judge = None
+        if args.judge:
+            judge = Judge(args.judge, llamacpp if args.judge.startswith(LLAMACPP_PREFIX) else ollama, free_gpu)
+            try:
+                known = model_exists(judge.client, judge.target)
+            except Exception:
+                known = False
+            if not known:
+                message = f"Juge '{args.judge}' introuvable"
+                if args.judge_runs and not args.models:
+                    parser.exit(1, message + "\n")
+                message += " — notation par mots-clés seulement (les réponses sont gardées : à renoter plus tard)"
+                if args.stream_json:
+                    emit_json({"event": "error", "model": None, "message": message})
+                else:
+                    print(f"\n  ⚠  {message}\n")
+                judge = None
+
+        for name in args.judge_runs or []:
+            if judge is None:
+                break
+            path = name if os.path.sep in name else os.path.join(RESULTS_DIR, name if name.endswith(".json") else f"{name}.json")
+            try:
+                judge_run_file(path, judge, args.rejudge, args.stream_json)
+            except (OSError, ValueError, KeyError) as e:
+                message = f"Run {name} illisible : {e}"
+                emit_json({"event": "error", "model": None, "message": message}) if args.stream_json else print(f"  ✗ {message}")
+                continue
+            if sync_at_end:
+                with open(path, encoding="utf-8") as f:
+                    sync_leaderboard(json.load(f)["models"])
 
         def model_stopped(model: str, partial: dict | None) -> None:
             if args.stream_json:
@@ -1611,7 +1811,7 @@ Exemples :
         run_seed = RUN_OPTIONS["seed"]
 
         all_results = []
-        for model in args.models:
+        for model in args.models or []:
             if model in CONTROL.stops:  # retiré pendant qu'il attendait son tour
                 model_stopped(model, None)
                 continue
@@ -1659,15 +1859,18 @@ Exemples :
                 result = benchmark_model(
                     openai_client or (llamacpp if on_llamacpp else ollama),
                     model,
-                    judge_model=args.judge,
-                    judge_client=ollama,
+                    judge=judge,
+                    ollama=ollama,
                     verbose=not args.quiet and not args.stream_json,
                     tests=plan[model] if plan else selected_tests,
                     stream_json=args.stream_json,
                     on_progress=save_progress,
                 )
+                if result and result.pop("_stopped", False):
+                    model_stopped(model, result if result["tests"] else None)
+                    result = result if result["tests"] else None
             except ModelStopped:
-                # arrêté depuis la WebUI : ses tests terminés sont gardés, on passe au modèle suivant.
+                # arrêté avant son premier test (chargement du preset).
                 # benchmark_model() n'est pas allé au bout : remettre ce qu'il change le temps d'un modèle
                 RUN_OPTIONS["seed"] = run_seed
                 BACKEND = None

@@ -57,6 +57,16 @@
             </span>
           </label>
           <div class="flex items-center gap-2 shrink-0">
+            <button
+              v-if="run.to_judge"
+              type="button"
+              @click="judgeRun(run.id)"
+              :disabled="running || !judge"
+              :title="judge ? `Note les réponses en attente avec ${judge}, sans relancer les modèles` : 'Aucun juge disponible (Paramétrage → Benchmark)'"
+              class="px-2 py-1 rounded-bc border-2 border-bc-border-strong bg-bc-surface-alt text-xs text-bc-orange-light shadow-bc-hard-sm transition-transform duration-75 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:border-bc-border disabled:text-bc-text-muted disabled:shadow-none disabled:cursor-not-allowed cursor-pointer"
+            >
+              Noter {{ run.to_judge }} réponse{{ run.to_judge > 1 ? 's' : '' }}
+            </button>
             <button @click="viewingRunId = run.id" title="Voir les résultats" class="p-1.5 rounded-md text-bc-text-secondary hover:text-bc-text-primary hover:bg-bc-surface-alt cursor-pointer">
               <EyeIcon class="w-4 h-4" />
             </button>
@@ -80,7 +90,10 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { EyeIcon, TrashIcon } from '@heroicons/vue/24/outline'
 import BenchmarkRunViewModal from './BenchmarkRunViewModal.vue'
 
-const { running } = useBenchmarkRun()
+const { running, runBenchmark } = useBenchmarkRun()
+const { judge, loadDefaultJudge } = useDefaultJudge()
+onMounted(loadDefaultJudge)
+const judgeRun = (id) => runBenchmark({ judgeRuns: [id], judgeModel: judge.value })
 
 const runs = ref([])
 const loadingRuns = ref(true)

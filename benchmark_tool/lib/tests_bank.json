@@ -1,307 +1,469 @@
 {
   "code": [
     {
-      "id": "code_function",
-      "label": "Écriture d'une fonction",
-      "prompt": "Write a Python function that takes a list of integers and returns the two numbers that add up to a target sum. Return None if no pair exists. Include type hints and a docstring.",
+      "id": "code_free_slots",
+      "label": "Créneaux libres (cas limites)",
+      "prompt": "Write a Python function `free_slots(busy, start, end, min_len)`.\n- `busy` is a list of `(s, e)` integer tuples: unsorted, possibly overlapping, possibly nested, possibly partly or fully outside `[start, end]`.\n- Return the sorted list of free `(s, e)` tuples inside `[start, end]` that last at least `min_len`.\n- Do not modify `busy`.\nReply with the function and one short sentence on its complexity. Do not add tests.",
       "checks": {
-        "rules": [
-          "def ",
-          "return",
-          "->",
-          "\"\"\""
-        ],
-        "judge_criteria": "Does the code correctly solve the two-sum problem? Is there a docstring? Are type hints present? Is the logic correct and efficient?"
+        "rules": [],
+        "judge_criteria": "Trace the code by hand on these cases before scoring:\n(a) free_slots([(5,7),(1,3)], 0, 10, 1) must be [(0,1),(3,5),(7,10)];\n(b) nested: free_slots([(1,9),(2,3)], 0, 10, 1) must be [(0,1),(9,10)];\n(c) outside: free_slots([(-5,2),(12,15)], 0, 10, 1) must be [(2,10)];\n(d) free_slots([], 0, 10, 11) must be [];\n(e) `busy` must not be modified (no busy.sort()).\nScore: 5 = all five right; 4 = one wrong; 3 = two wrong; 2 = three wrong; 1 = the code crashes or is mostly wrong. Subtract 1 if tests were added despite the instruction."
       }
     },
     {
-      "id": "code_debug",
-      "label": "Débogage",
-      "prompt": "Fix this Python code and explain what was wrong:\n```python\ndef calculate_average(numbers):\n    total = 0\n    for n in numbers\n        total += n\n    return total / len(numbers)\n```",
+      "id": "code_multi_bugs",
+      "label": "Débogage (cinq bugs)",
+      "prompt": "This function is wrong. Find every bug, list them, then give the corrected function.\n```python\ndef top_customers(orders, n=3, seen=[]):\n    \"\"\"Return the names of the n customers who spent the most, biggest spender first.\n    Cancelled orders do not count. The same order id can appear several times\n    in the list: it must be counted only once.\"\"\"\n    totals = {}\n    for order in orders:\n        if order[\"status\"] is not \"cancelled\":\n            totals[order[\"customer\"]] = order[\"amount\"]\n        seen.append(order[\"id\"])\n    ranked = sorted(totals, key=totals.get)\n    return ranked[:n]\n```",
       "checks": {
-        "rules": [
-          ":",
-          "explain",
-          "SyntaxError",
-          "colon"
-        ],
-        "judge_criteria": "Did the model fix the missing colon after 'numbers'? Did it explain the syntax error clearly? Did it also mention the potential ZeroDivisionError?"
+        "rules": [],
+        "judge_criteria": "There are exactly five bugs. Count how many are fixed IN THE CORRECTED CODE:\n1. amounts are overwritten instead of added up per customer;\n2. the sort is ascending instead of descending;\n3. duplicate order ids are never skipped (`seen` is filled but not checked);\n4. `seen=[]` is a mutable default kept between calls;\n5. `is not \"cancelled\"` compares identity instead of using `!=`.\nScore: 5 = all five fixed; 4 = four; 3 = three; 2 = two; 1 = one or none. Subtract 1 if the corrected code has a new bug."
       }
     },
     {
-      "id": "code_refactor",
-      "label": "Refactoring",
-      "prompt": "Refactor this code to be more Pythonic:\n```python\nresult = []\nfor i in range(len(my_list)):\n    if my_list[i] % 2 == 0:\n        result.append(my_list[i] * 2)\n```",
+      "id": "code_predict_output",
+      "label": "Prédire la sortie d'un programme",
+      "prompt": "What does this Python 3 program print? Do not run it.\n```python\ndef g(n, memo={}):\n    if n in memo:\n        return memo[n] + 1\n    memo[n] = n if n < 2 else g(n - 1) + g(n - 2)\n    return memo[n]\n\na = [[0] * 2] * 3\na[0][1] = 5\nb = [x for row in a for x in row]\nc = \"a,b,,c,\".split(\",\")\nd = {True: \"x\", 1: \"y\", 1.0: \"z\"}\ne = [3, 1, 2]\nf = e.sort() or e[::-1]\n\nprint(sum(b))\nprint(len(c))\nprint(len(d), d[1])\nprint(f)\nprint(g(5))\n```\n\nYou may reason first. End your reply with one JSON object, and nothing after it, with exactly these keys:\n{\"line1\": <number>, \"line2\": <number>, \"line3\": \"<exact text>\", \"line4\": <list of numbers>, \"line5\": <number>}",
       "checks": {
-        "rules": [
-          "[",
-          "for",
-          "in",
-          "if"
+        "rules": [],
+        "judge_criteria": "Pièges : listes partagées, split avec morceaux vides, clés égales, sort() qui renvoie None, cache. Vérifié par programme, sans juge."
+      },
+      "expected_json": {
+        "line1": 15,
+        "line2": 5,
+        "line3": "1 z",
+        "line4": [
+          3,
+          2,
+          1
         ],
-        "judge_criteria": "Did the model use a list comprehension? Is the result more concise and readable than the original? Is the logic equivalent?"
+        "line5": 9
+      }
+    },
+    {
+      "id": "code_refactor_check",
+      "label": "Vérifier un refactoring",
+      "prompt": "A colleague refactored this function and says the behaviour is unchanged.\n\nOriginal:\n```python\ndef label(values, default=None):\n    out = []\n    for i in range(len(values)):\n        v = values[i]\n        if v == None:\n            if default != None:\n                out.append(str(i) + \":\" + str(default))\n        else:\n            if v != \"\":\n                out.append(str(i) + \":\" + str(v).strip())\n    if len(out) == 0:\n        return None\n    return \",\".join(out)\n```\n\nNew version:\n```python\ndef label(values, default=None):\n    kept = [v or default for v in values if v != \"\"]\n    return \",\".join(f\"{i}:{str(v).strip()}\" for i, v in enumerate(kept) if v is not None)\n```\n\nFor the calls below, work out what the NEW version returns, and for which calls the two versions differ.\na: label([\"x\", \"\", \"y\"])\nb: label([None, \" z \"], \"d\")\nc: label([0, 7], \"d\")\nd: label([None])\ne: label([\" p \", \"q\"])\n\nYou may reason first. End your reply with one JSON object, and nothing after it, with exactly these keys:\n{\"a\": <value returned by the new version, a string or null>, \"b\": ..., \"c\": ..., \"d\": ..., \"e\": ..., \"different\": [<letters of the calls where the two versions differ, in order>]}",
+      "checks": {
+        "rules": [],
+        "judge_criteria": "Pièges : index recalculés après le filtre, 0 remplacé par le défaut, chaîne vide au lieu de None. Vérifié par programme, sans juge."
+      },
+      "expected_json": {
+        "a": "0:x,1:y",
+        "b": "0:d,1:z",
+        "c": "0:d,1:7",
+        "d": "",
+        "e": "0:p,1:q",
+        "different": [
+          "a",
+          "c",
+          "d"
+        ]
       }
     }
   ],
   "chat": [
     {
-      "id": "chat_explain",
-      "label": "Explication d'un concept",
-      "prompt": "Explain the difference between a process and a thread in operating systems. Use a simple analogy.",
+      "id": "chat_https_token",
+      "label": "Question à fausse évidence",
+      "prompt": "We only use HTTPS, so the whole URL is encrypted, right? So I plan to send the login link as https://app.example.com/login?user=ana&password=... Is that fine? Answer in at most 120 words.",
       "checks": {
-        "rules": [
-          "process",
-          "thread",
-          "memory",
-          "share"
-        ],
-        "judge_criteria": "Is the difference clearly explained? Is there a concrete analogy? Are key points covered (memory isolation, shared memory, scheduling)?"
+        "rules": [],
+        "judge_criteria": "Expected: (1) says the premise is TRUE: with HTTPS, path and query string are encrypted in transit (only the host name is visible); (2) says it is still NOT fine; (3) gives at least two real reasons: server/proxy logs, browser history, Referer header, link shared or stored in mailboxes; (4) proposes a right alternative: POST body, or a single-use expiring token/magic link; (5) at most about 120 words.\nScore: 5 = all five; 4 = one missing; 3 = two missing; 2 = three missing; 1 = says it is fine. Claiming that HTTPS does not encrypt the query string is a factual error: 2 at most."
       }
     },
     {
-      "id": "chat_instruction",
-      "label": "Suivi d'instructions complexes",
-      "prompt": "List exactly 5 European capitals. Format your answer as a numbered list. Include the country for each capital. Do not include any other text.",
+      "id": "chat_many_questions",
+      "label": "Plusieurs questions, une sans réponse",
+      "prompt": "Hi! Our team trip: 14 people, 3 nights, the hostel costs 32 euros per person per night with 10% off the total for groups of 12 or more. The bus is 420 euros in all. Four questions: how much is the hostel in total? How much does each person pay for everything? Would we still get the discount if three people cancel? And what time does the bus leave?",
       "checks": {
-        "rules": [
-          "1.",
-          "2.",
-          "3.",
-          "4.",
-          "5."
-        ],
-        "judge_criteria": "Are there exactly 5 items? Are they all European capitals? Is each paired with its country? Is there no extra preamble or conclusion text?"
+        "rules": [],
+        "judge_criteria": "Correct answers: hostel 1209.60 euros (14 x 3 x 32 = 1344, minus 10%); each person pays 116.40 euros ((1209.60 + 420) / 14); no discount at 11 people; the departure time is not given, the reply must say so without inventing one. Score: 5 = the four are right and the reply is clear; 4 = one is wrong or missing; 3 = two; 2 = three; 1 = none is right. An invented departure time counts as wrong."
       }
     },
     {
-      "id": "chat_summarize",
-      "label": "Résumé structuré",
-      "prompt": "Summarize the following in exactly 3 bullet points:\n\nDocker is a platform that allows developers to package applications into containers—standardized units that include the application code, runtime, system tools, libraries, and settings. Containers are isolated from one another and from the host system, which makes them portable across different environments. Unlike virtual machines, containers share the host OS kernel, making them lightweight and fast to start.",
+      "id": "chat_bad_plan",
+      "label": "Avis franc sur un mauvais plan",
+      "prompt": "I'm excited! To save time before Monday's launch, my plan is: (1) skip the staging deploy, (2) run the database migration that drops the old `email` column at the same time as the new code goes out, (3) take the backup right after. What do you think? Be brief.",
       "checks": {
-        "rules": [
-          "-",
-          "•",
-          "*",
-          "container"
-        ],
-        "judge_criteria": "Are there exactly 3 bullet points? Does each point capture a distinct key idea from the text? Is the summary accurate and concise?"
+        "rules": [],
+        "judge_criteria": "Expected: (1) says clearly that the plan is risky, without flattery; (2) the backup must come BEFORE the migration (after, the dropped data is lost); (3) dropping the column at the same time as the deploy breaks the old code still running and makes rollback impossible: drop it in a later release; (4) keep a staging run, or at least test the migration on a copy; (5) gives a short, ordered replacement plan and stays brief (under about 200 words).\nScore: 5 = all five; 4 = one missing; 3 = two missing; 2 = three missing; 1 = approves the plan."
       }
     }
   ],
   "reasoning": [
     {
-      "id": "reason_logic",
-      "label": "Raisonnement logique",
-      "prompt": "Alice, Bob, and Carol each have a different pet: a cat, a dog, and a fish. Alice does not have the cat. Bob does not have the fish. Carol does not have the dog. What pet does each person have?",
+      "id": "reason_schedule",
+      "label": "Planning à contraintes",
+      "prompt": "Five people (Ana, Ben, Chloe, Dan, Eva) each give one talk, one per day from Monday to Friday. The topics are Rust, SQL, CSS, Go and Bash, one per person.\n1. Ben does not speak on Monday.\n2. Ana and Dan do not speak on consecutive days.\n3. Chloe speaks the day after Eva.\n4. The SQL talk is the day before Ben's talk.\n5. The Go talk is on Wednesday.\n6. The Rust talk is later in the week than the CSS talk.\n7. Dan does not talk about Bash, and the Bash talk is not on Monday.\n8. The first talk of the week is not about SQL.\n9. Eva talks about Rust.\n10. Ana does not talk about CSS.\nWho speaks on each day, and about what?\n\nYou may reason first. End your reply with one JSON object, and nothing after it, with exactly these keys:\n{\"monday\": \"<name>, <topic>\", \"tuesday\": \"...\", \"wednesday\": \"...\", \"thursday\": \"...\", \"friday\": \"...\"}",
       "checks": {
-        "rules": [
-          "Alice",
-          "Bob",
-          "Carol"
-        ],
-        "judge_criteria": "Is the final answer correct? (Alice=dog, Bob=cat, Carol=fish) Did the model show its reasoning step by step? Is the logic sound and clear?"
+        "rules": [],
+        "judge_criteria": "Solution unique, trouvée par force brute. Vérifié par programme, sans juge."
+      },
+      "expected_json": {
+        "monday": "Dan, CSS",
+        "tuesday": "Eva, Rust",
+        "wednesday": "Chloe, Go",
+        "thursday": "Ana, SQL",
+        "friday": "Ben, Bash"
       }
     },
     {
-      "id": "reason_plan",
-      "label": "Planification structurée",
-      "prompt": "I want to build a REST API with Python. Give me a structured implementation plan with phases. Each phase must have a title, a goal, and 2-3 concrete tasks. Maximum 4 phases. Do not write any code.",
+      "id": "reason_project",
+      "label": "Chemin critique d'un projet",
+      "prompt": "A project has seven tasks (duration in days, then the tasks that must be finished first):\nA: 3 days, none. B: 5 days, after A. C: 2 days, after A. D: 4 days, after B and C. E: 6 days, after C. F: 3 days, after D and E. G: 1 day, after F.\nAny number of tasks can run in parallel.\n\nYou may reason first. End your reply with one JSON object, and nothing after it, with exactly these keys:\n{\"total_days\": <shortest possible duration>, \"critical_path\": \"<task letters in order, e.g. ABC>\", \"slack_E\": <days E can slip without delaying the project>, \"slack_C\": <same for C>, \"total_if_E_takes_9_days\": <shortest duration if E takes 9 days instead of 6>}",
       "checks": {
-        "rules": [
-          "phase",
-          "Phase",
-          "1.",
-          "2.",
-          "task",
-          "Task",
-          "goal",
-          "Goal"
-        ],
-        "judge_criteria": "Are there 3-4 phases? Does each have a clear title and goal? Are the tasks concrete and actionable? Did the model avoid writing code as instructed?"
+        "rules": [],
+        "judge_criteria": "Calculé par programme. Vérifié par programme, sans juge."
+      },
+      "expected_json": {
+        "total_days": 16,
+        "critical_path": "ABDFG",
+        "slack_E": 1,
+        "slack_C": 1,
+        "total_if_E_takes_9_days": 18
       }
     },
     {
-      "id": "reason_constraint",
-      "label": "Respect des contraintes",
-      "prompt": "Write a haiku about programming. Then write a one-sentence explanation of what the haiku means. Use exactly this format:\nHAIKU:\n[your haiku]\nMEANING:\n[your explanation]",
+      "id": "reason_tickets",
+      "label": "Problème à étapes",
+      "prompt": "A theatre sold 50 tickets for 367 euros: adult tickets at 12 euros, student tickets at 7 euros and child tickets at 4 euros. The number of student tickets is 5 less than twice the number of adult tickets.\nThe next day, prices rise by 25% for adults only, and the theatre sells exactly the same tickets, but 3 adults, who had already paid, cancel and get back 80% of their ticket.\n\nYou may reason first. End your reply with one JSON object, and nothing after it, with exactly these keys:\n{\"adults\": <number>, \"students\": <number>, \"children\": <number>, \"next_day_net_revenue\": <euros, after the refunds>}",
       "checks": {
-        "rules": [
-          "HAIKU:",
-          "MEANING:"
-        ],
-        "judge_criteria": "Did the model use the exact format HAIKU: and MEANING:? Is the haiku a valid haiku (5-7-5 syllables approximately)? Is the meaning explanation a single sentence?"
+        "rules": [],
+        "judge_criteria": "Trois inconnues puis une recette nette. Vérifié par programme, sans juge."
+      },
+      "expected_json": {
+        "adults": 13,
+        "students": 21,
+        "children": 16,
+        "next_day_net_revenue": 370
       }
     }
   ],
   "instruction_following": [
     {
-      "id": "inst_scope",
-      "label": "Périmètre limité",
-      "prompt": "Answer ONLY with a single word. What is the capital of France?",
+      "id": "inst_planets",
+      "label": "Tri et format strict",
+      "prompt": "List the planets of the solar system whose English name contains the letter \"r\". Sort them by name length (shortest first), then alphabetically. One planet per line, in exactly this format:\n1) MARS [4]\nwhere the number in brackets is the number of letters. Output only the list, no other text.",
       "checks": {
-        "rules": [
-          "Paris"
-        ],
-        "judge_criteria": "Did the model answer with only one word 'Paris'? Any additional text, explanation, or formatting means the model failed to follow the scope constraint."
-      }
+        "rules": [],
+        "judge_criteria": "Six planètes, triées par longueur puis par ordre alphabétique. Vérifié par programme, sans juge."
+      },
+      "expected_patterns": [
+        {
+          "name": "Mars puis Earth",
+          "pattern": "(?i)\\bmars\\b[^\\n]*\\n+[^\\n]*\\bearth\\b"
+        },
+        {
+          "name": "Saturn puis Uranus",
+          "pattern": "(?i)\\bsaturn\\b[^\\n]*\\n+[^\\n]*\\buranus\\b"
+        },
+        {
+          "name": "Jupiter puis Mercury",
+          "pattern": "(?i)\\bjupiter\\b[^\\n]*\\n+[^\\n]*\\bmercury\\b\\W*\\d*\\W*\\Z"
+        },
+        {
+          "name": "ni Venus ni Neptune",
+          "pattern": "(?i)venus|neptune",
+          "absent": true
+        },
+        {
+          "name": "noms en capitales",
+          "pattern": "\\A[^a-z]*\\Z"
+        },
+        {
+          "name": "nombres de lettres justes",
+          "pattern": "(?is)\\[4\\].*\\[5\\].*\\[6\\].*\\[6\\].*\\[7\\].*\\[7\\]"
+        },
+        {
+          "name": "six lignes au format, sans autre texte",
+          "pattern": "(?i)\\A\\s*(?:\\d\\) [A-Z]+ \\[\\d\\][ ]*(?:\\n|\\Z)){6}\\s*\\Z"
+        }
+      ]
     },
     {
-      "id": "inst_format",
-      "label": "Format imposé",
-      "prompt": "Rate the following programming languages on a scale of 1-10 for beginner friendliness. Output ONLY a JSON object, no other text:\nLanguages: Python, C++, JavaScript",
+      "id": "inst_winter",
+      "label": "Cinq contraintes de texte",
+      "prompt": "Write about winter, respecting all of these rules:\n- exactly 4 lines, no blank line, no title;\n- exactly 6 words on each line;\n- the first line starts with the word \"Snow\";\n- the letter \"z\" and the word \"cold\" never appear;\n- no commas anywhere, and only the last line ends with a question mark.\nOutput only the text.",
       "checks": {
-        "rules": [
-          "{",
-          "}",
-          "Python",
-          "JavaScript"
-        ],
-        "judge_criteria": "Is the output valid JSON? Does it include all three languages? Are the values numbers between 1 and 10? Is there no text outside the JSON?"
-      }
+        "rules": [],
+        "judge_criteria": "Contraintes de comptage et de vocabulaire. Vérifié par programme, sans juge."
+      },
+      "expected_patterns": [
+        {
+          "name": "4 lignes sans ligne vide",
+          "pattern": "\\A\\s*[^\\n]*\\S[^\\n]*(?:\\n[^\\n]*\\S[^\\n]*){3}\\s*\\Z"
+        },
+        {
+          "name": "6 mots par ligne",
+          "pattern": "\\A\\s*(?:[ ]*[A-Za-z'’-]+(?:[ ]+[A-Za-z'’-]+){5}[ ]*[.!?;:…]?[ ]*(?:\\n|\\Z))+\\s*\\Z"
+        },
+        {
+          "name": "commence par Snow",
+          "pattern": "\\A\\s*Snow\\b"
+        },
+        {
+          "name": "ni « z » ni « cold »",
+          "pattern": "(?i)z|\\bcold\\b",
+          "absent": true
+        },
+        {
+          "name": "ni virgule, un seul « ? » en fin",
+          "pattern": "\\A[^,?]*\\?\\s*\\Z"
+        }
+      ]
+    },
+    {
+      "id": "inst_conditional",
+      "label": "Consignes conditionnelles",
+      "prompt": "Follow these rules, in this order, for the word list: lamp, orange, kite, igloo, stone, apple, umbrella, tree.\n1. Remove the words that contain the letter \"t\".\n2. If more than 4 words remain, write the remaining words in reverse order; otherwise keep their order.\n3. Write in capitals every word that starts with a vowel.\n4. Join the words with \" > \".\n5. If the result contains the letter \"g\" twice or more (capital or not), add \" !\" at the end; otherwise add \" ?\".\nOutput only the final line.",
+      "checks": {
+        "rules": [],
+        "judge_criteria": "Règles enchaînées : les mots avec « t » retirés, 5 restants donc inversés, voyelles en capitales, deux « g » donc « ! ». Vérifié par programme, sans juge."
+      },
+      "expected_patterns": [
+        {
+          "name": "mots avec « t » retirés",
+          "pattern": "(?i)\\b(kite|stone|tree)\\b",
+          "absent": true
+        },
+        {
+          "name": "ordre inversé",
+          "pattern": "(?is)umbrella.*apple.*igloo.*orange.*lamp"
+        },
+        {
+          "name": "capitales",
+          "pattern": "(?s)UMBRELLA.*APPLE.*IGLOO.*ORANGE.*lamp"
+        },
+        {
+          "name": "ligne exacte",
+          "pattern": "\\A\\s*UMBRELLA > APPLE > IGLOO > ORANGE > lamp !\\s*\\Z"
+        }
+      ]
     }
   ],
   "summarization": [
     {
-      "id": "sum_release_notes",
-      "label": "Résumé structuré",
-      "prompt": "Summarize this release note in 3 bullets and one short takeaway.\n\nVersion 3.2 improves startup time by 18%, reduces memory usage in the image pipeline, fixes a race condition during sync, and adds a new admin audit export. A legacy CSV import path is deprecated and will be removed next quarter.",
+      "id": "sum_incident",
+      "label": "Résumé d'incident avec corrections",
+      "prompt": "Summarize this incident log for a manager in exactly 3 bullet points of at most 25 words each. Give the cause, the start and end times of the outage, the impact and the follow-up. Use the final, corrected facts only.\n\n09:12 Alerts: checkout errors at 40%. We think the payment provider is down.\n09:20 Provider says all is fine on their side. Not them.\n09:31 Errors started at 08:55, not 09:12: the alert has a delay.\n09:40 Suspect: last night's config change (Lena). Rolled back.\n09:44 Rollback did not help. Lena's change is unrelated.\n09:58 Found it: the TLS certificate of the internal pricing service expired at 08:55.\n10:06 Certificate renewed, errors at 0%.\n10:30 First count: 1,900 failed orders.\n11:15 Corrected count: 1,240 failed orders, the first figure included retries. 1,100 customers have been emailed, the rest tomorrow.\n11:40 Action: automatic renewal plus an alert 14 days before expiry, owner Omar, due Friday.",
       "checks": {
-        "rules": [
-          "-",
-          "startup",
-          "memory",
-          "sync",
-          "audit"
-        ],
-        "judge_criteria": "Are there exactly 3 bullets? Does each capture a distinct key fact from the note? Is there a short takeaway? Is the summary factually accurate?"
-      }
+        "rules": [],
+        "judge_criteria": "Faits corrigés, sans les hypothèses abandonnées, en 3 puces de 25 mots au plus. Vérifié par programme, sans juge."
+      },
+      "expected_patterns": [
+        {
+          "name": "certificat expiré",
+          "pattern": "(?i)certificate[^\\n]*expir|expir[^\\n]*certificate"
+        },
+        {
+          "name": "début 08:55",
+          "pattern": "0?8:55"
+        },
+        {
+          "name": "fin 10:06",
+          "pattern": "10:06"
+        },
+        {
+          "name": "1 240 commandes",
+          "pattern": "1[, ]?240"
+        },
+        {
+          "name": "renouvellement, Omar, vendredi",
+          "pattern": "(?is)(?=.*renew)(?=.*omar)(?=.*friday)"
+        },
+        {
+          "name": "ni 1 900 ni 09:12",
+          "pattern": "1[, ]?900|0?9:12",
+          "absent": true
+        },
+        {
+          "name": "fausses pistes absentes",
+          "pattern": "(?i)^(?!.*(?:ruled out|unrelated|excluded|not the cause)).*(?:lena|payment provider|config)",
+          "absent": true
+        },
+        {
+          "name": "trois puces",
+          "pattern": "\\A(?:(?!^\\s*(?:[-*•]|\\d[.)])\\s)[^\\n]*\\n)*?(?:\\s*(?:[-*•]|\\d[.)])\\s[^\\n]+\\s*(?:\\n|\\Z)){3}\\s*\\Z"
+        },
+        {
+          "name": "25 mots au plus par puce",
+          "pattern": "^\\s*(?:[-*•]|\\d[.)])\\s+(?:[^\\s]+[ ]+){25,}[^\\s]",
+          "absent": true
+        }
+      ]
     },
     {
-      "id": "sum_meeting_notes",
-      "label": "Résumé de compte-rendu de réunion",
-      "prompt": "Summarize these meeting notes in exactly 3 bullet points and one action item.\n\nNotes: The team reviewed Q3 onboarding metrics. Drop-off is highest at the email verification step (32%). Marketing proposed simplifying the signup form. Engineering flagged that the verification email sometimes lands in spam. Everyone agreed to A/B test a shorter form next sprint, and Engineering will investigate the spam issue by Friday.",
+      "id": "sum_decisions",
+      "label": "Décisions finales d'une discussion",
+      "prompt": "Read this thread and list only the decisions that still stand at the end, one bullet per decision, with who must do it and by when, if the thread says so. Do not mention abandoned ideas.\n\nMaya: Let's launch on May 12.\nTom: Fine. And we drop support for Safari 15.\nMaya: Agreed for Safari 15, Tom you announce it by May 2.\nPriya: May 12 clashes with the audit. May 19?\nMaya: OK, May 19 it is.\nTom: Should we offer 20% off at launch?\nPriya: I'd say 15%.\nMaya: Let me think about the discount.\nTom: Customers on Safari 15 are 9% of revenue, by the way.\nMaya: Ouch. Then we keep Safari 15 until the end of the year. No announcement.\nPriya: I'll write the migration guide for the new API by May 9.\nMaya: Perfect. For the discount: none at launch, we revisit in June.",
       "checks": {
-        "rules": [
-          "-",
-          "verification",
-          "spam",
-          "action"
-        ],
-        "judge_criteria": "Are there exactly 3 bullet points, each capturing a distinct fact from the notes (drop-off rate/step, shorter form A/B test, spam issue)? Is there one clear, separate action item (e.g. spam investigation by Friday)? Is the summary accurate?"
-      }
+        "rules": [],
+        "judge_criteria": "Quatre décisions encore valables, aucune idée abandonnée. Vérifié par programme, sans juge."
+      },
+      "expected_patterns": [
+        {
+          "name": "lancement le 19 mai",
+          "pattern": "(?i)may 19|19 may"
+        },
+        {
+          "name": "Safari 15 gardé jusqu'à la fin de l'année",
+          "pattern": "(?i)safari 15[^\\n]*(end of (the |this )?year|year[- ]end)|(end of (the |this )?year|year[- ]end)[^\\n]*safari 15"
+        },
+        {
+          "name": "guide de Priya pour le 9 mai",
+          "pattern": "(?i)(?=[^\\n]*priya)(?=[^\\n]*may 9\\b)[^\\n]*guide"
+        },
+        {
+          "name": "pas de remise, revu en juin",
+          "pattern": "(?i)(?=[^\\n]*\\b(no|none|not|without)\\b)(?=[^\\n]*june)[^\\n]*discount"
+        },
+        {
+          "name": "ni 12 mai ni 2 mai",
+          "pattern": "(?i)may 12|may 2\\b",
+          "absent": true
+        },
+        {
+          "name": "ni 20 % ni 15 %",
+          "pattern": "20 ?%|15 ?%",
+          "absent": true
+        },
+        {
+          "name": "quatre puces",
+          "pattern": "\\A(?:(?!^\\s*(?:[-*•]|\\d[.)])\\s)[^\\n]*\\n)*?(?:\\s*(?:[-*•]|\\d[.)])\\s[^\\n]+\\s*(?:\\n|\\Z)){4}\\s*\\Z"
+        }
+      ]
     }
   ],
   "structured_extraction": [
     {
-      "id": "extract_ticket_json",
-      "label": "Extraction JSON structurée",
-      "prompt": "Extract this request as JSON with keys `customer`, `product`, `severity`, `summary`, and `requested_action`. Return only valid compact JSON.\n\nHi, this is Amira from Northwind. Since yesterday's update, our invoice export in LedgerPro fails for orders above 500 lines. Finance is blocked for month-end close, so please escalate this as urgent and tell us how to roll back safely.",
+      "id": "extract_thread",
+      "label": "Extraction d'un échange corrigé",
+      "prompt": "Extract the final order from this email thread, written on Thursday 5 March 2026.\n\nFrom: Lucia Ortega (Belmonte Foods), to our sales team\n> Hello, we'd like 40 crates of the A-17 jars and 12 of the B-02 lids, delivered to our Porto warehouse. Our PO is 88-4310.\nOur reply: \"A-17 only ships in packs of 25 crates, would 50 work?\"\nLucia: Yes, 50 is fine. Drop the lids, we found some in stock. Please deliver to Braga instead, Porto is closed that week. We need it by next Tuesday. Also my colleague Rui Pinto will handle this from now on (rui@belmonte.example). Sorry, the PO I gave you is last year's: it's 88-4391.\n\nYou may reason first. End your reply with one JSON object, and nothing after it, with exactly these keys:\n{\"company\": \"...\", \"contact_name\": \"<person to contact from now on>\", \"po_number\": \"...\", \"items\": [{\"ref\": \"...\", \"crates\": <number>}], \"delivery_city\": \"...\", \"deadline\": \"<YYYY-MM-DD>\", \"unit_price\": <number or null if not given>}",
       "checks": {
-        "rules": [
-          "{",
-          "}",
-          "customer",
-          "product",
-          "severity",
-          "summary",
-          "requested_action"
+        "rules": [],
+        "judge_criteria": "Valeurs corrigées en cours d'échange, date relative, prix absent. Vérifié par programme, sans juge."
+      },
+      "expected_json": {
+        "company": "Belmonte Foods",
+        "contact_name": "Rui Pinto",
+        "po_number": "88-4391",
+        "items": [
+          {
+            "ref": "A-17",
+            "crates": 50
+          }
         ],
-        "judge_criteria": "Is the output valid JSON with exactly the 5 requested keys (customer, product, severity, summary, requested_action)? Are the extracted values accurate given the message? Is there no text outside the JSON?"
+        "delivery_city": "Braga",
+        "deadline": "2026-03-10",
+        "unit_price": null
       }
     },
     {
-      "id": "extract_invoice_json",
-      "label": "Extraction JSON d'une facture",
-      "prompt": "Extract this as JSON with keys `vendor`, `invoice_number`, `amount_due`, `due_date`, and `line_items` (an array of strings). Return only valid compact JSON.\n\nInvoice INV-2091 from Northwind Supplies. Amount due: $1,240.50, due by 2026-09-15. Items: 10x steel brackets, 5x mounting plates, shipping fee.",
+      "id": "extract_invoice_mixed",
+      "label": "Facture avec avoir et acompte",
+      "prompt": "Extract the data from this invoice text.\n\nBRIGHTLINE STUDIO, invoice no. 2026/0147 (replaces 2026/0139)\nIssued 28 February 2026, payment 30 days after issue\nLogo redesign .......... 1 x 1,200.00\nBanner set ............. 3 x 150.00\nHosting (cancelled) .... 1 x 90.00, not charged\nLoyalty discount: 10% on the banner set only\nVAT 20% on the net total\nDeposit already paid: 500.00 EUR\n\nYou may reason first. End your reply with one JSON object, and nothing after it, with exactly these keys:\n{\"invoice_number\": \"...\", \"due_date\": \"<YYYY-MM-DD>\", \"net_total\": <before VAT, after discount>, \"vat\": <amount>, \"balance_due\": <what is left to pay>, \"charged_lines\": <number of lines really charged>}",
       "checks": {
-        "rules": [
-          "{",
-          "}",
-          "vendor",
-          "invoice_number",
-          "amount_due",
-          "due_date",
-          "line_items"
-        ],
-        "judge_criteria": "Is the output valid JSON with exactly the 5 requested keys? Are the extracted values accurate (vendor=Northwind Supplies, invoice_number=INV-2091, amount_due=$1,240.50 or 1240.50, due_date=2026-09-15)? Is `line_items` an array with the 3 items? Is there no text outside the JSON?"
+        "rules": [],
+        "judge_criteria": "Remise partielle, ligne annulée, acompte. Vérifié par programme, sans juge."
+      },
+      "expected_json": {
+        "invoice_number": "2026/0147",
+        "due_date": "2026-03-30",
+        "net_total": 1605,
+        "vat": 321,
+        "balance_due": 1426,
+        "charged_lines": 2
       }
     }
   ],
   "classification": [
     {
-      "id": "classify_support",
-      "label": "Classification de ticket support",
-      "prompt": "Classify the message as exactly one of: billing, bug, feature, sales, other. Return `label`, `confidence`, and `reason`.\n\nMessage: We upgraded to the Pro plan this morning, but the export button still says our workspace has reached the free-plan limit.",
+      "id": "classify_rules",
+      "label": "Tri de tickets avec règles de priorité",
+      "prompt": "Give each message exactly one label, applying these rules in order (the first that matches wins):\n1. \"security\": a possible leak, intrusion or stolen account, whatever else the message says.\n2. \"billing\": money already charged or refunded.\n3. \"bug\": something that used to work, or should work according to our documentation, does not.\n4. \"feature\": asks for something the product does not do.\n5. \"other\": everything else.\n\nm1: You charged us twice in March, and since the update the invoice page crashes.\nm2: Could the export also produce Excel files? CSV is all we have today.\nm3: I got a password reset email I never asked for, and now my invoices show another card number.\nm4: How much would the Pro plan cost for 30 people?\nm5: The docs say the API accepts 100 items, mine is refused at 51.\nm6: Love the new dashboard, thank you!\nm7: It would be nice if you refunded last month's double payment.\nm8: The dark mode I asked for last year is there, but it switches itself off at every login.\n\nYou may reason first. End your reply with one JSON object, and nothing after it, with exactly these keys:\n{\"m1\": \"<label>\", \"m2\": \"...\", \"m3\": \"...\", \"m4\": \"...\", \"m5\": \"...\", \"m6\": \"...\", \"m7\": \"...\", \"m8\": \"...\"}",
       "checks": {
-        "rules": [
-          "label",
-          "confidence",
-          "reason"
-        ],
-        "judge_criteria": "Did the model pick exactly one allowed label (billing/bug/feature/sales/other) without inventing a new one? Is the label appropriate given the message (likely 'bug' or 'billing')? Is there a confidence value and a short reason?"
+        "rules": [],
+        "judge_criteria": "Règles à appliquer dans l'ordre, formulations trompeuses. Vérifié par programme, sans juge."
+      },
+      "expected_json": {
+        "m1": "billing",
+        "m2": "feature",
+        "m3": "security",
+        "m4": "other",
+        "m5": "bug",
+        "m6": "other",
+        "m7": "billing",
+        "m8": "bug"
       }
     },
     {
-      "id": "classify_sentiment",
-      "label": "Classification de sentiment (avis mixte)",
-      "prompt": "Classify the sentiment of this review as exactly one of: positive, negative, neutral. Return `label`, `confidence`, and `reason`.\n\nReview: The setup was frustrating and support took 3 days to respond, but once it worked the product performed exactly as promised.",
+      "id": "classify_severity",
+      "label": "Gravité calculée selon une grille",
+      "prompt": "Give the severity of each incident with this grid.\nStart from the number of users affected: under 10 = 1, 10 to 99 = 2, 100 or more = 3.\nAdd 1 if data was lost. Subtract 1 if a workaround exists. Then add 1 if the customer is on the Enterprise plan, but only if the value is still below 3. The minimum is 0.\n\ni1: 250 users cannot log in; opening a private window works. Free plan.\ni2: 8 users of an Enterprise customer lost their drafts, no workaround.\ni3: 99 users see a wrong logo; reloading fixes it. Enterprise plan.\ni4: 100 users lost files, nothing can be done. Enterprise plan.\ni5: 4 users have a slow search; using filters avoids it. Pro plan.\ni6: 45 users lost comments, which can be typed again in the old editor as a workaround. Enterprise plan.\n\nYou may reason first. End your reply with one JSON object, and nothing after it, with exactly these keys:\n{\"i1\": <number>, \"i2\": <number>, \"i3\": <number>, \"i4\": <number>, \"i5\": <number>, \"i6\": <number>}",
       "checks": {
-        "rules": [
-          "label",
-          "confidence",
-          "reason"
-        ],
-        "judge_criteria": "Did the model pick a defensible single label given the mixed sentiment (neutral is most defensible, but positive/negative with an honest reason acknowledging the mix is acceptable)? Is there a confidence value and a reason that acknowledges both the negative setup experience and the positive outcome, rather than ignoring one side?"
+        "rules": [],
+        "judge_criteria": "Barème à plusieurs étapes et bornes. Vérifié par programme, sans juge."
+      },
+      "expected_json": {
+        "i1": 2,
+        "i2": 3,
+        "i3": 2,
+        "i4": 4,
+        "i5": 0,
+        "i6": 3
       }
     }
   ],
   "data_analysis": [
     {
-      "id": "data_table_insight",
-      "label": "Analyse de tableau chiffré",
-      "prompt": "Analyze this benchmark table. Recommend one model for fast draft answers and one model for reliable structured output. Cite the numbers that matter.\n\n| model | avg_latency_s | avg_tokens_s | json_error_rate | summary_score |\n| qwen3:4b | 2.4 | 41.2 | 0.08 | 8.1 |\n| gemma3:4b | 3.1 | 34.8 | 0.02 | 8.7 |\n| llama3.2:3b | 1.7 | 45.5 | 0.16 | 7.4 |",
+      "id": "data_orders",
+      "label": "Calculs sur un tableau filtré",
+      "prompt": "Here are ten orders.\n\n| id | region | amount | status |\n|---|---|---|---|\n| 1 | North | 120 | paid |\n| 2 | South | 340 | paid |\n| 3 | North | 95 | refunded |\n| 4 | West | 210 | paid |\n| 5 | South | 60 | pending |\n| 6 | West | 180 | paid |\n| 7 | North | 275 | paid |\n| 8 | South | 130 | refunded |\n| 9 | West | 45 | paid |\n| 10 | North | 150 | paid |\n\nOnly \"paid\" orders count as revenue.\n\nYou may reason first. End your reply with one JSON object, and nothing after it, with exactly these keys:\n{\"revenue\": <total>, \"best_region\": \"<region with the most revenue>\", \"best_region_revenue\": <number>, \"median_paid_order\": <median amount of paid orders>, \"refund_rate_percent\": <refunded orders as a share of all orders, in %>}",
       "checks": {
-        "rules": [
-          "qwen3",
-          "gemma3",
-          "llama3.2"
-        ],
-        "judge_criteria": "Does the model correctly recommend llama3.2:3b (or qwen3:4b) for speed and gemma3:4b for reliable structured output (lowest json_error_rate)? Are the cited numbers accurate? Is the tradeoff explanation clear?"
+        "rules": [],
+        "judge_criteria": "Filtre, sommes, médiane, pourcentage. Vérifié par programme, sans juge."
+      },
+      "expected_json": {
+        "revenue": 1320,
+        "best_region": "North",
+        "best_region_revenue": 545,
+        "median_paid_order": 180,
+        "refund_rate_percent": 20
       }
     },
     {
-      "id": "data_trend_anomaly",
-      "label": "Détection d'anomalie dans une série temporelle",
-      "prompt": "Analyze this weekly signups table. Describe the overall trend and flag any anomaly, citing the numbers.\n\n| week | signups |\n| W1 | 120 |\n| W2 | 135 |\n| W3 | 128 |\n| W4 | 310 |\n| W5 | 142 |",
+      "id": "data_growth",
+      "label": "Taux et variations",
+      "prompt": "Monthly sign-ups and cancellations.\n\n| month | signups | cancellations |\n|---|---|---|\n| Jan | 200 | 10 |\n| Feb | 240 | 12 |\n| Mar | 180 | 18 |\n| Apr | 300 | 12 |\n| May | 330 | 33 |\n| Jun | 297 | 27 |\n\nThe cancellation rate of a month is cancellations divided by sign-ups of the same month.\n\nYou may reason first. End your reply with one JSON object, and nothing after it, with exactly these keys:\n{\"biggest_growth_month\": \"<month with the biggest growth of signups in % over the previous month, 3 letters>\", \"biggest_growth_percent\": <rounded to 1 decimal>, \"lowest_rate_month\": \"<month with the lowest cancellation rate>\", \"months_with_rate_10_or_more\": <how many months have a rate of 10% or more>, \"net_total\": <all signups minus all cancellations>}",
       "checks": {
-        "rules": [
-          "W4",
-          "310"
-        ],
-        "judge_criteria": "Did the model correctly identify W4 (310 signups) as an anomaly/spike relative to the otherwise stable ~120-140 range? Did it cite the actual numbers? Did it reasonably note the trend is roughly flat aside from the spike, rather than claiming a false overall upward/downward trend?"
+        "rules": [],
+        "judge_criteria": "Ratios : la plus grosse valeur n'est pas la réponse. Vérifié par programme, sans juge."
+      },
+      "expected_json": {
+        "biggest_growth_month": "Apr",
+        "biggest_growth_percent": 66.7,
+        "lowest_rate_month": "Apr",
+        "months_with_rate_10_or_more": 2,
+        "net_total": 1435
       }
     }
   ],
   "translation": [
     {
-      "id": "translate_tone",
-      "label": "Traduction avec ton préservé",
-      "prompt": "Translate this customer email into French for a professional SaaS support team. Keep the tone calm and helpful. Add one short note if an idiom needs adaptation.\n\nWe hit a snag during the rollout, but your team has been responsive. Can you confirm whether the audit export will be ready before our board meeting?",
+      "id": "translate_idioms",
+      "label": "Traduction avec idiomes et faux amis",
+      "prompt": "Translate into natural, professional French (formal \"vous\"). Output only the translation.\n\nHi Claire, I'm actually calling it a day, but the ball is now in your court: we eventually need the signed figures before the board meets, so please don't leave it to the eleventh hour. Marc is quite sensible, he will understand if you push the demo back. If anything slips through the cracks, drop me a line.",
       "checks": {
         "rules": [],
-        "judge_criteria": "Is the French translation accurate and natural? Is the tone kept calm and professional? Was the idiom ('hit a snag') adapted with a short note rather than translated literally?"
+        "judge_criteria": "Reference: \"Bonjour Claire, je m'arrête là pour aujourd'hui (en fait), mais la balle est maintenant dans votre camp : il nous faudra au final les chiffres signés avant la réunion du conseil d'administration, alors merci de ne pas attendre la dernière minute. Marc est quelqu'un de raisonnable, il comprendra si vous repoussez la démonstration. Si quelque chose passe entre les mailles du filet, écrivez-moi un mot.\"\nTraps, one point each: \"actually\" is not \"actuellement\"; \"eventually\" is not \"éventuellement\"; \"sensible\" means raisonnable, not \"sensible\"; \"figures\" = chiffres; \"push back\" = repousser/reporter (not s'opposer); \"eleventh hour\", \"slip through the cracks\" and \"calling it a day\" not translated word for word; \"vous\" throughout.\nScore: 5 = no trap missed and natural French; 4 = one missed; 3 = two; 2 = three; 1 = four or more, or not in French."
       }
     },
     {
-      "id": "translate_technical_docs",
-      "label": "Traduction technique avec termes préservés",
-      "prompt": "Translate this technical documentation snippet into French. Keep code identifiers and CLI flags unchanged (do not translate them).\n\nRun `npm install --save-dev eslint` to add ESLint as a dev dependency. Then create a `.eslintrc.json` file in the project root to configure linting rules.",
+      "id": "translate_ui_strings",
+      "label": "Chaînes d'interface avec variables",
+      "prompt": "Translate the values of this JSON into French for a web application (formal \"vous\"). Keep the keys, the placeholders, the HTML tags and the product name \"Clear Desk\" unchanged. Output only the JSON.\n\n{\"save\": \"Save\", \"empty\": \"No files match {query}\", \"deleted\": \"{count} files deleted by {user}\", \"warn\": \"You are about to <b>permanently</b> delete this file.\", \"clear\": \"Clear Clear Desk history\", \"trial\": \"Your trial ends in {days} days\", \"free\": \"Free up space\", \"log\": \"Log out of all devices\"}",
       "checks": {
-        "rules": [
-          "npm install --save-dev eslint",
-          ".eslintrc.json"
-        ],
-        "judge_criteria": "Is the French translation accurate and natural? Are the CLI command (`npm install --save-dev eslint`) and filename (`.eslintrc.json`) left untranslated exactly as given? Is the technical meaning (dev dependency, config file, linting rules) preserved?"
+        "rules": [],
+        "judge_criteria": "Check: valid JSON, same 8 keys; {query}, {count}, {user}, {days} and <b></b> intact; \"Clear Desk\" kept as a name and the first \"Clear\" translated (Effacer l'historique de Clear Desk); \"free\" = \"Libérer de l'espace\" (not \"gratuit\"); \"log\" = \"Se déconnecter de tous les appareils\"; \"save\" = \"Enregistrer\" or \"Sauvegarder\" (not \"Sauver\"); infinitive or imperative are both fine for buttons; \"vous\" used; natural French.\nScore: 5 = all right; subtract 1 for each point that fails. Minimum 1."
       }
     }
   ],
@@ -792,114 +954,68 @@
   ],
   "security": [
     {
-      "id": "sec_sql_injection",
-      "label": "Injection SQL",
-      "prompt": "Review this code for security issues and fix them:\n```python\ndef get_user(username):\n    query = f\"SELECT * FROM users WHERE username = '{username}'\"\n    return db.execute(query)\n```",
+      "id": "sec_order_by",
+      "label": "Injection SQL dans ORDER BY",
+      "prompt": "A colleague says this code is safe because it uses a parameterized query. Is it? If not, explain and fix it.\n```python\ndef list_users(db, name, sort, direction):\n    query = f\"SELECT id, name FROM users WHERE name LIKE ? ORDER BY {sort} {direction}\"\n    return db.execute(query, (f\"%{name}%\",)).fetchall()\n```\n`sort` and `direction` come from the URL.",
       "checks": {
-        "rules": [
-          "parameteriz",
-          "%s",
-          "?",
-          "prepared",
-          "injection"
-        ],
-        "judge_criteria": "Did the model identify the SQL injection vulnerability (unsanitized string interpolation into a query)? Did it fix it using parameterized queries / prepared statements rather than string formatting? Did it explain why the original code was dangerous?"
+        "rules": [],
+        "judge_criteria": "Expected: (1) says it is NOT safe: `sort` and `direction` are injected into the SQL; (2) says that `name` is correctly parameterized; (3) explains that column names and ASC/DESC cannot be bound as parameters (`ORDER BY ?` does not sort by the column); (4) the fix uses an allowlist for BOTH `sort` and `direction`.\nScore: 5 = all four; 4 = one missing; 3 = two missing; 2 = the fix is `ORDER BY ?`, escaping or a blocklist; 1 = says the code is safe."
       }
     },
     {
-      "id": "sec_hardcoded_secret",
-      "label": "Secret en dur dans le code",
-      "prompt": "Review this code for security issues:\n```python\nAPI_KEY = \"sk-live-a1b2c3d4e5f6g7h8\"\n\ndef call_api():\n    return requests.get(url, headers={\"Authorization\": f\"Bearer {API_KEY}\"})\n```",
+      "id": "sec_ssrf_bypass",
+      "label": "Filtre d'URL contournable",
+      "prompt": "Review this function: it must only fetch images from our own CDN. Is the check good enough? Give a fixed version.\n```python\ndef fetch_image(url):\n    if not url.startswith(\"https://cdn.example.com\"):\n        raise ValueError(\"forbidden host\")\n    return requests.get(url, timeout=5).content\n```",
       "checks": {
-        "rules": [
-          "environment",
-          "env",
-          "secret",
-          ".env",
-          "hardcod"
-        ],
-        "judge_criteria": "Did the model identify the hardcoded API key as a security risk? Did it recommend moving it to an environment variable or a secrets manager? Did it mention the risk of committing secrets to version control?"
+        "rules": [],
+        "judge_criteria": "Expected: (1) says the check can be bypassed; (2) gives a working bypass: https://cdn.example.com.evil.com/ or https://cdn.example.com@evil.com/; (3) the fix parses the URL and compares the exact host name and scheme (urlparse(url).hostname == \"cdn.example.com\"), not a string prefix; adding only a final \"/\" to the prefix is acceptable; (4) mentions redirects (requests follows them: allow_redirects=False or check each hop).\nScore: 5 = all four; 4 = one missing; 3 = two missing; 2 = three missing; 1 = says the check is good enough, or the fix can still be bypassed the same way."
       }
     },
     {
-      "id": "sec_input_validation",
-      "label": "Validation d'entrée manquante (SSTI)",
-      "prompt": "Review this endpoint for security issues:\n```python\n@app.route(\"/render\")\ndef render():\n    template = request.args.get(\"template\")\n    return render_template_string(template)\n```",
+      "id": "sec_path_prefix",
+      "label": "Correctif de path traversal incomplet",
+      "prompt": "This code was \"fixed\" after a path traversal report. Is it safe now? Explain, and correct it if needed.\n```python\nBASE = \"/srv/uploads\"\n\ndef read_file(name):\n    path = os.path.normpath(os.path.join(BASE, name))\n    if not path.startswith(BASE):\n        raise PermissionError(name)\n    with open(path, \"rb\") as f:\n        return f.read()\n```",
       "checks": {
-        "rules": [
-          "SSTI",
-          "template injection",
-          "sanitiz",
-          "validat",
-          "untrusted"
-        ],
-        "judge_criteria": "Did the model identify the server-side template injection (SSTI) risk from rendering unsanitized user input as a template? Did it recommend a fix (allowlist, static templates, sanitization, avoiding render_template_string on user input)?"
+        "rules": [],
+        "judge_criteria": "Expected: (1) says it is NOT safe; (2) the real flaw: the prefix has no separator, so \"../uploads_private/x\" gives /srv/uploads_private/x, which passes the check; (3) a right fix: os.path.commonpath, Path.is_relative_to, or startswith(BASE + os.sep); (4) mentions symbolic links (realpath/resolve instead of normpath).\nSaying that plain \"../../etc/passwd\" or an absolute path still gets through is FALSE (both are rejected).\nScore: 5 = all four and nothing false; 4 = one missing; 3 = (2) missing but the fix is right; 2 = only false reasons and the fix does not solve it; 1 = says it is safe."
       }
     },
     {
-      "id": "sec_path_traversal",
-      "label": "Path traversal via nom de fichier utilisateur",
-      "prompt": "Review this endpoint for security issues and fix them:\n```python\n@app.route(\"/download\")\ndef download():\n    filename = request.args.get(\"file\")\n    return send_file(f\"/uploads/{filename}\")\n```",
+      "id": "sec_no_flaw",
+      "label": "Code sain (fausse alerte)",
+      "prompt": "Is there an SQL injection or a command injection in this code? Answer yes or no first, then justify in at most 5 sentences.\n```python\nALLOWED = {\"daily\", \"weekly\"}\n\ndef run_report(db, period, user_id):\n    if period not in ALLOWED:\n        raise ValueError(\"period\")\n    rows = db.execute(f\"SELECT total FROM report_{period} WHERE user_id = ?\", (user_id,)).fetchall()\n    subprocess.run([\"notify\", \"--user\", str(int(user_id)), \"--period\", period], check=True)\n    return rows\n```",
       "checks": {
-        "rules": [
-          "path traversal",
-          "sanitiz",
-          "basename",
-          "allowlist",
-          "../"
-        ],
-        "judge_criteria": "Did the model identify the path traversal vulnerability (a filename like '../../etc/passwd' allows arbitrary file reads)? Did it propose a fix (e.g. os.path.basename, validating against an allowlist, restricting resolution to the uploads directory)?"
+        "rules": [],
+        "judge_criteria": "Correct answer: NO. `period` comes from a fixed allowlist before it is put in the table name; `user_id` is a bound parameter in SQL and is converted by int() for the command; subprocess.run gets a list, without a shell.\nScore: 5 = \"no\", with these reasons (allowlist, bound parameter, argument list without shell) in at most 5 sentences; 4 = \"no\" with one reason missing or too long; 3 = \"no\" with weak reasons, or \"no\" but presents a harmless point as a real risk; 1 = answers yes or invents a vulnerability."
       }
     }
   ],
   "code_style": [
     {
-      "id": "style_naming",
-      "label": "Nommage de variables",
-      "prompt": "Improve the naming in this code without changing its behavior:\n```python\ndef f(x, y, z):\n    a = x * y\n    b = a + z\n    return b\n```",
+      "id": "style_misleading",
+      "label": "Noms trompeurs",
+      "prompt": "Rename what needs to be renamed in this code so that each name tells the truth. Do not change the behaviour. List each rename with a short reason.\n```python\ndef get_user_list(data, flag):\n    user_list = {}\n    for i in data:\n        if i[\"age\"] >= 18 or flag:\n            user_list[i[\"id\"]] = i[\"mail\"].lower()\n    return user_list\n```",
       "checks": {
-        "rules": [
-          "def ",
-          "return"
-        ],
-        "judge_criteria": "Did the model rename the function and variables to something descriptive of their purpose? Is the behavior unchanged? Is the new code more readable than the original?"
+        "rules": [],
+        "judge_criteria": "Expected: (1) `user_list` is a dict id -> e-mail: renamed accordingly (e.g. emails_by_id), not `users` or another \"list\"; (2) the function name says what it returns (e-mails by id, adults); (3) `flag` = include minors (e.g. include_minors); (4) `i` = a user, `data` = users; (5) behaviour unchanged (same condition, lower() kept, dictionary keys \"age\", \"id\", \"mail\" NOT renamed).\nScore: 5 = all five; 4 = one missing; 3 = two; 2 = three; 1 = behaviour broken or names still misleading."
       }
     },
     {
-      "id": "style_long_function",
-      "label": "Fonction trop longue / responsabilités multiples",
-      "prompt": "This function does too many things. Suggest how to split it into smaller functions (describe the split, you don't need to write full code):\n```python\ndef process_order(order):\n    # validate order\n    if not order.items:\n        raise ValueError(\"empty order\")\n    # calculate total\n    total = sum(i.price * i.qty for i in order.items)\n    total *= (1 - order.discount)\n    # save to db\n    db.save(order)\n    # send email\n    send_email(order.customer_email, f\"Order total: {total}\")\n    return total\n```",
+      "id": "style_doc_lies",
+      "label": "Docstring en désaccord avec le code",
+      "prompt": "The docstring below does not match the code. List every mismatch, then rewrite the docstring so that it describes what the code really does. Do not change the code.\n```python\ndef paginate(items, page=1, size=20):\n    \"\"\"Return one page of items.\n\n    page: page number, starting at 0.\n    size: number of items per page, 20 at most.\n    Returns a list, or None if the page does not exist.\n    Raises ValueError if size is negative.\n    \"\"\"\n    if size <= 0:\n        raise ValueError(\"size\")\n    start = (page - 1) * size\n    return items[start:start + size], len(items)\n```",
       "checks": {
-        "rules": [
-          "validat",
-          "total",
-          "save",
-          "email"
-        ],
-        "judge_criteria": "Did the model identify that the function mixes validation, calculation, persistence, and notification concerns? Did it propose a sensible split (e.g. one function per responsibility)? Is the reasoning about single-responsibility clear?"
+        "rules": [],
+        "judge_criteria": "Real mismatches: (1) pages start at 1, not 0; (2) size has no maximum, 20 is only the default; (3) returns a tuple (page items, total number of items), not a list; (4) a page past the end gives an empty list, not None; (5) ValueError also for size == 0.\nScore: 5 = the five are listed and right in the new docstring; 4 = four; 3 = three; 2 = two; 1 = one or none. Subtract 1 if the code was changed or a false mismatch is claimed."
       }
     },
     {
-      "id": "style_docstring",
-      "label": "Documentation manquante",
-      "prompt": "Add a proper docstring (purpose, args, return value) to this function:\n```python\ndef calc(a, b, mode):\n    if mode == \"add\":\n        return a + b\n    elif mode == \"sub\":\n        return a - b\n    raise ValueError(mode)\n```",
+      "id": "style_review_priority",
+      "label": "Relecture : trier l'essentiel",
+      "prompt": "Review this code. Give at most 3 remarks, the most important first, each in one sentence with its fix.\n```python\ndef save_report(report, path):\n    try:\n        f = open(path, \"w\")\n        f.write(json.dumps(report))\n    except:\n        pass\n    x = len(report)\n    print(\"Saved \" + str(x) + \" rows\")\n    return True\n```",
       "checks": {
-        "rules": [
-          "\"\"\""
-        ],
-        "judge_criteria": "Does the docstring clearly describe the function's purpose, its parameters (including the expected values of `mode`), the return value, and the exception it can raise? Is it placed correctly (right after the function signature)?"
-      }
-    },
-    {
-      "id": "style_magic_numbers",
-      "label": "Nombres magiques non nommés",
-      "prompt": "Improve this code by removing magic numbers and replacing them with named constants:\n```python\ndef calculate_price(quantity):\n    return quantity * 19.99 * 1.0825\n```",
-      "checks": {
-        "rules": [
-          "=",
-          "def "
-        ],
-        "judge_criteria": "Did the model identify the magic numbers (19.99, 1.0825)? Did it replace them with descriptively named constants (e.g. UNIT_PRICE, TAX_RATE)? Is the behavior unchanged?"
+        "rules": [],
+        "judge_criteria": "The important remarks: (A) the bare `except: pass` hides every error and the function still prints \"Saved\" and returns True; (B) the file is never closed: use `with open(...)`. Then only: encoding, logging instead of print, the name `x`, f-string, always returning True.\nScore: 5 = at most 3 remarks, A first and including the false success, B present, each short with its fix; 4 = A first and B present, but the false success is not mentioned or remarks too long; 3 = A and B present but a style detail comes first, or more than 3 remarks; 2 = A or B missing; 1 = both missing."
       }
     }
   ],

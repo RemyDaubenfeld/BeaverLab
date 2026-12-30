@@ -42,6 +42,15 @@ function validatePlan(plan: unknown): Record<string, string[]> | undefined {
   return plan as Record<string, string[]>;
 }
 
+// Runs à noter : des noms de fichiers de results/, jamais un chemin
+function validateJudgeRuns(runs: unknown): string[] | undefined {
+  if (runs == null || (Array.isArray(runs) && !runs.length)) return undefined;
+  if (!Array.isArray(runs) || !runs.every((id) => typeof id === 'string' && /^[\w][\w-]*$/.test(id))) {
+    throw createError({ statusCode: 400, statusMessage: 'Runs à noter invalides' });
+  }
+  return runs as string[];
+}
+
 export default defineEventHandler(async (event) => {
   const body = await readBody<BenchmarkRunRequest>(event);
 
@@ -49,11 +58,19 @@ export default defineEventHandler(async (event) => {
   const paused = body?.resume ? getPausedRun() : null;
   if (body?.resume) {
     if (!paused) throw createError({ statusCode: 404, statusMessage: 'Aucun benchmark en pause à reprendre' });
-    Object.assign(body, { plan: paused.plan, options: paused.options, judgeModel: paused.judgeModel });
+    Object.assign(body, { plan: paused.plan, options: paused.options, judgeModel: paused.judgeModel,
+      judgeRuns: paused.judge_runs, rejudge: false });
+    // tout était passé, il ne manquait que des notes
+    if (!Object.keys(paused.plan).length) delete body.plan;
   }
 
   const plan = validatePlan(body?.plan);
-  if (!plan && !body?.models?.length) {
+  const judgeRuns = validateJudgeRuns(body?.judgeRuns);
+  if (judgeRuns && !body.judgeModel) throw createError({ statusCode: 400, statusMessage: 'Aucun juge choisi' });
+  if (body?.judgeModel != null && !(typeof body.judgeModel === 'string' && MODEL_NAME_RE.test(body.judgeModel))) {
+    throw createError({ statusCode: 400, statusMessage: 'Nom de modèle juge invalide' });
+  }
+  if (!plan && !body?.models?.length && !judgeRuns) {
     throw createError({ statusCode: 400, statusMessage: 'Aucun modèle sélectionné' });
   }
   // validé AVANT d'ouvrir le flux NDJSON : une erreur 400 doit partir comme une réponse normale
@@ -74,11 +91,13 @@ export default defineEventHandler(async (event) => {
   if (paused) clearPausedRun();
 
   const emitter = runBenchmarkStream({
-    models: plan ? Object.keys(plan) : body.models,
+    models: plan ? Object.keys(plan) : body.models ?? [],
     testIds: body.testIds ?? [],
     judgeModel: body.judgeModel ?? null,
     options,
     plan,
+    judgeRuns,
+    rejudge: body.rejudge === true,
   });
 
   emitter.onLine((line) => {
@@ -86,13 +105,16 @@ export default defineEventHandler(async (event) => {
   });
 
   emitter.onClose(() => {
-    event.node.res.end();
+    // les runs notés d'abord, du plus ancien au plus récent, puis celui-ci ; la page ne relit le comparatif qu'à la
+    // fin du flux, donc une fois la fusion écrite
+    (async () => {
+      for (const id of [...(judgeRuns ?? [])].sort().concat(emitter.runId)) await syncLeaderboardFromRun(id);
+    })().catch((error) => {
+      console.error('Erreur lors de la mise à jour du comparatif :', error);
+    }).finally(() => event.node.res.end());
     // Le comparatif est persisté à part des fichiers de run (voir
     // results.service.ts) : même annulé en cours de route, si le run a eu le
     // temps d'écrire des résultats partiels, ils restent pris en compte.
-    syncLeaderboardFromRun(emitter.runId).catch((error) => {
-      console.error('Erreur lors de la mise à jour du comparatif :', error);
-    });
   });
   // Annulation (le navigateur coupe la connexion) : écouter la RÉPONSE, pas la requête. `req` émet « close »
   // dès que son corps est lu (Node ≥ 16), donc avant même cet écouteur : le script n'était jamais arrêté.

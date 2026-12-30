@@ -719,9 +719,11 @@ const completionCount = computed(() => Object.values(completionPlan.value).reduc
 const completionEstimate = computed(() => createEstimator(comparison.value).plan(completionPlan.value, !!completionJudge.value))
 
 // juge par défaut (Paramétrage), s'il est installé ; sinon notation par règles seule
+const { loadJudges, judgeAvailable } = useJudges()
+onMounted(loadJudges)
 const completionJudge = computed(() => {
   const judge = manifest.value?.default_judge
-  return judge && modelList.value?.some((m) => m.name === judge) ? judge : null
+  return judge && judgeAvailable(judge) ? judge : null
 })
 
 function startCompletion() {
@@ -770,6 +772,8 @@ const filteredComparison = computed(() => {
 //   (capacités que seuls certains modèles ont) sont classées à part, dans leur propre groupe de la vue Par capacité ;
 // - parmi eux, ceux passés par au moins la moitié des modèles concernés : un test qu'on vient d'ajouter à la banque
 //   n'y entre qu'une fois passé par assez de modèles — sinon il rendrait d'un coup tout le comparatif « incomplet » ;
+// - en ne comptant que les modèles installés, s'il y en a (30/12) : les anciens ne passeront jamais les tests ajoutés
+//   depuis, et leur nombre les empêchait d'entrer dans la référence ;
 // - et seulement ceux encore dans la banque (manifest), qu'un modèle peut encore passer.
 // Un modèle qui les a tous passés est « complet » et classé sur exactement les mêmes tests que les autres complets ;
 // sinon sa note ne porte que sur ceux qu'il a passés, il est signalé (n/total) et classé après les complets.
@@ -783,7 +787,8 @@ const isSocleTest = (t) => requiredCapabilities(t.category).every((cap) => cap =
 function referenceTests(models, keep) {
   const counts = new Map()
   let concerned = 0
-  for (const m of models) {
+  const installed = models.filter((m) => isInstalled(m.model) && m.tests.some((t) => !t.error && inBank(t) && keep(t)))
+  for (const m of installed.length ? installed : models) {
     const ids = new Set(m.tests.filter((t) => !t.error && inBank(t) && keep(t)).map((t) => t.test_id))
     if (!ids.size) continue
     concerned++

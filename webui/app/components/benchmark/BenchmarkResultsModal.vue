@@ -21,7 +21,8 @@
         {{ modelOrder.length > 1 ? 'Tout annuler' : 'Annuler' }}
       </button>
       <span v-if="running" class="text-sm text-bc-text-secondary">
-        Benchmark en cours… ({{ globalProgressPercent }}% — {{ modelsDoneCount }}/{{ modelOrder.length }} modèles)
+        <template v-if="judgeOnly">Notation des réponses enregistrées…</template>
+        <template v-else>Benchmark en cours… ({{ globalProgressPercent }}% — {{ modelsDoneCount }}/{{ modelOrder.length }} modèles)</template>
         <template v-if="runWallSec != null">
           — depuis <span class="font-mono text-bc-text-primary" :title="wallTitle">{{ formatClock(runWallSec) }}</span>
         </template>
@@ -32,7 +33,7 @@
       </span>
       <span v-else-if="pausedRun" class="text-sm text-bc-text-secondary">
         <span class="font-semibold text-bc-warning">En pause</span> —
-        {{ pausedRun.remaining }} test{{ pausedRun.remaining > 1 ? 's' : '' }} restant{{ pausedRun.remaining > 1 ? 's' : '' }} sur {{ pausedRun.total }}.
+        {{ formatPausedLeft(pausedRun) }}.
         Les tests déjà passés sont enregistrés.
       </span>
       <span v-else-if="modelOrder.length" class="text-sm text-bc-text-secondary">
@@ -50,7 +51,7 @@
         Reprendre
       </button>
       <button
-        v-if="!running && modelOrder.length"
+        v-if="!running && (modelOrder.length || judgeOnly)"
         @click="resetRun"
         :class="pausedRun ? '' : 'ml-auto'"
         class="px-3 py-1.5 text-sm rounded-bc bg-bc-orange text-bc-ink border-2 border-bc-border-strong shadow-bc-hard-sm active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition-transform duration-75 cursor-pointer"
@@ -70,7 +71,15 @@
       </button>
     </div>
 
-    <p v-if="modelOrder.length === 0" class="text-sm text-bc-text-secondary">En attente des premiers résultats…</p>
+    <!-- Le juge note les réponses d'un modèle après tous ses tests -->
+    <p v-if="judging" class="mb-3 flex flex-wrap items-center gap-x-2 rounded-bc border border-bc-border bg-bc-surface-alt px-3 py-2 text-sm text-bc-text-secondary" role="status">
+      <ScaleIcon class="h-4 w-4 shrink-0 text-bc-orange-light" />
+      <span>Notation{{ judging.model ? '' : ' de réponses enregistrées' }} : <span class="font-mono text-bc-text-primary">{{ judging.done }} / {{ judging.count }}</span></span>
+      <span class="min-w-0 break-all font-mono text-xs">{{ judging.judge }}</span>
+    </p>
+
+    <p v-if="modelOrder.length === 0 && !judgeOnly" class="text-sm text-bc-text-secondary">En attente des premiers résultats…</p>
+    <p v-else-if="modelOrder.length === 0" class="text-sm text-bc-text-secondary">{{ running ? 'Les notes arrivent dans le run enregistré, une par une.' : judgeFinished ? 'Notation terminée : le run et le comparatif sont à jour.' : 'Notation interrompue : les notes déjà données sont enregistrées, les autres restent à faire (onglet Runs).' }}</p>
 
     <div v-else class="max-h-[65vh] overflow-y-auto space-y-2 pr-1">
       <details
@@ -88,8 +97,9 @@
           <span v-if="results[model].status === 'running'" class="text-xs font-mono text-bc-orange">
             {{ results[model].tests.length }} / {{ results[model].testCount }} tests… ({{ modelProgressPercent(model) }}%)
             · <span :title="wallTitle">{{ formatClock(modelWallSec(model)) }}</span>
-            <span class="text-bc-text-secondary" title="Temps passé sur le test en cours (génération, puis passage du juge)">
-              (test en cours : {{ formatClock(currentTestSec(model)) }})
+            <span class="text-bc-text-secondary" title="Le juge passe une fois tous les tests du modèle terminés">
+              <template v-if="judging?.model === model">&nbsp;(notation)</template>
+              <template v-else-if="running">&nbsp;(test en cours : {{ formatClock(currentTestSec(model)) }})</template>
             </span>
             <span v-if="remaining?.perModel[model] != null" class="text-bc-text-secondary" :title="estimateTitle">
               · reste {{ formatRemaining(remaining.perModel[model]) }}
@@ -152,7 +162,8 @@
             <tbody>
               <tr v-for="test in results[model].tests" :key="`${test.test_id}@${test.options?.seed}`" class="border-t border-bc-border/60">
                 <td class="py-1 pr-3 text-bc-text-secondary whitespace-nowrap">{{ test.label }}<span v-if="repeated(results[model].tests, test)" class="ml-1 font-mono text-bc-text-secondary">· seed {{ test.options?.seed }}</span></td>
-                <td class="py-1 pr-3 whitespace-nowrap font-mono" :class="scoreColorClass(test.score)">
+                <td v-if="test.judge_pending" class="py-1 pr-3 whitespace-nowrap font-mono text-bc-text-secondary">à noter</td>
+                <td v-else class="py-1 pr-3 whitespace-nowrap font-mono" :class="scoreColorClass(test.score)">
                   {{ '★'.repeat(test.score) }}{{ '☆'.repeat(5 - test.score) }}
                 </td>
                 <td class="py-1 pr-3 text-bc-text-secondary font-mono whitespace-nowrap">{{ test.tokens_per_sec }} tok/s</td>
@@ -169,7 +180,7 @@
 </template>
 
 <script setup>
-import { ChevronDownIcon } from '@heroicons/vue/24/outline'
+import { ChevronDownIcon, ScaleIcon } from '@heroicons/vue/24/outline'
 import Modal from '~/components/Modal.vue'
 
 const {
@@ -178,6 +189,9 @@ const {
   results,
   modelOrder,
   expandedModels,
+  judging,
+  judgeOnly,
+  judgeFinished,
   showResultsModal,
   onToggleModel,
   modelProgressPercent,
@@ -202,7 +216,7 @@ const {
   resumeBenchmark,
 } = useBenchmarkRun()
 
-const { scoreColorClass, formatDuration, formatRemaining, formatTimeOfDay, formatSeconds, ttftTooltip, formatLatency, formatClock, repeated } = useBenchmarkFormat()
+const { scoreColorClass, formatDuration, formatRemaining, formatTimeOfDay, formatSeconds, ttftTooltip, formatLatency, formatClock, repeated, formatPausedLeft } = useBenchmarkFormat()
 
 const wallTitle = 'Temps réel écoulé : génération, chargement du modèle et passages du juge compris'
 

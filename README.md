@@ -59,7 +59,7 @@ BeaverLab is one Nuxt WebUI that lets you:
   - capability tests: tool calling (including parallel and chained calls), vision, thinking (run twice, thinking on then off);
   - RAG: invented documents, scored by rules;
   - RAG security: instructions hidden in the documents, which the model must not follow.
-- **Scoring.** Most tests are scored by rules, the rest by an LLM judge that stays in Ollama, on the CPU.
+- **Scoring.** Most tests are scored by rules, the rest by an LLM judge that runs once a model has finished its tests. Full responses are kept, so a saved run can be scored again with another judge.
 - **Runs.** Pause and resume, re-run failed tests, edit the test bank from the UI.
 - **Repeats.** Run the same tests again with other seeds: the leaderboard then shows the average score and its standard deviation.
 - **Three tabs:**
@@ -71,7 +71,7 @@ BeaverLab is one Nuxt WebUI that lets you:
 
 ### Providers
 
-Ollama is always there: it stores the models and runs the judge. You can add other providers:
+Ollama is always there: it stores the models. You can add other providers:
 
 | Type | What it is | What the WebUI does with it |
 |---|---|---|
@@ -154,20 +154,9 @@ From the root of the repository:
 pip install httpx          # add --break-system-packages on Debian/Ubuntu's system Python
 ```
 
-The LLM judge is an Ollama model named `benchmark-judge` (override with `BENCHMARK_JUDGE`). It must be text-only: a multimodal judge crashes when its vision projector is offloaded to the CPU. It is forced onto the CPU so it never competes with the tested model for VRAM.
+Pick the LLM judge in Settings → Benchmark: any Ollama model, or a llama.cpp preset. It scores a model's responses after all of its tests, so it has the GPU to itself: choose the best model your machine can run, even a slow one. It never sees the name of the model it scores. In our own check (36 responses of known quality), Qwen4 35B-A3B ranked 11 tests out of 12 correctly, `gemma4:e4b` 8 and `qwen2.5:3b` 3.
 
-```bash
-cat > judge.modelfile <<'EOF'
-FROM qwen2.5:3b
-SYSTEM """You are a strict evaluator of AI model responses. Output ONLY a JSON object:
-{"score": <1-5>, "strengths": "<one sentence>", "weaknesses": "<one sentence or 'none'>"}"""
-PARAMETER temperature 0.1
-PARAMETER num_gpu 0
-EOF
-ollama pull qwen2.5:3b && ollama create benchmark-judge -f judge.modelfile
-```
-
-The judge model can also be chosen in Settings → Benchmark.
+Without that setting, the benchmark looks for an Ollama model named `benchmark-judge` (override with `BENCHMARK_JUDGE`); if there is none, responses are scored by keyword rules only.
 
 ### 4. llama.cpp (optional)
 

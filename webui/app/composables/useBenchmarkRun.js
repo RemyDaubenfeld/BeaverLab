@@ -1,5 +1,5 @@
 import { ref, reactive, computed } from 'vue'
-import { createEstimator, remainingTime } from '~/utils/benchmarkEstimate'
+import { createEstimator, JUDGE_SEC, remainingTime } from '~/utils/benchmarkEstimate'
 
 // État du run de benchmark en cours (ou du dernier run), partagé entre
 // BenchmarkRunner.vue (page Tests, qui le déclenche) et Monitoring.vue (barre
@@ -18,6 +18,11 @@ const showResultsModal = ref(false)
 const blockedByOtherRun = ref(false)
 let abortController = null
 const withJudge = ref(true)
+const judgeOnly = ref(false) // le run ne fait que noter des réponses déjà enregistrées
+
+// Notation en cours : { model (null = run enregistré), run_id, judge, count, done } — le juge passe après les tests de chaque modèle
+const judging = ref(null)
+const judgeFinished = ref(false) // toutes les réponses du dernier run enregistré ont leur note
 
 // Pause / reprise (voir pauseBenchmark() dans benchmark.service.ts) : `pausedRun` = run en pause à reprendre,
 // lu sur le serveur (fichier .data/paused-run.json) — il survit donc à un rechargement de page ou du PC
@@ -97,9 +102,14 @@ const remaining = computed(() => {
     currentSec: currentTestSec(model),
   })), estimator.value, withJudge.value)
 })
-const remainingSec = computed(() => (remaining.value ? Math.round(remaining.value.total) : null))
+// + les réponses d'un run enregistré en train d'être notées (reprise d'une pause) : elles ne sont à aucun modèle du run
+const remainingSec = computed(() => {
+  if (!remaining.value) return null
+  const saved = judging.value && !judging.value.model ? (judging.value.count - judging.value.done) * JUDGE_SEC : 0
+  return Math.round(remaining.value.total + saved)
+})
 // heure de fin (ms), arrondie à la minute pour que l'affichage ne saute pas à chaque seconde
-const expectedEndAt = computed(() => (remaining.value ? Math.round((now.value + remaining.value.total * 1000) / 60000) * 60000 : null))
+const expectedEndAt = computed(() => (remaining.value ? Math.round((now.value + remainingSec.value * 1000) / 60000) * 60000 : null))
 
 const totalElapsedSec = computed(() => {
   return modelOrder.value.reduce((sum, model) => sum + modelElapsedSec(model), 0)
@@ -146,12 +156,29 @@ function handleEvent(event) {
       break
     case 'test_result':
       if (results[event.model]) {
-        // wallSec : temps réel du test, juge compris (sert à corriger l'estimation du temps restant)
+        // wallSec : temps réel du test, chargement compris (sert à corriger l'estimation du temps restant)
         results[event.model].tests.push({ ...event, wallSec: (Date.now() - results[event.model].testStartedAt) / 1000 })
         results[event.model].testStartedAt = Date.now()
       }
       break
+    case 'judge_start':
+      judgeFinished.value = false
+      judging.value = { model: event.model, run_id: event.run_id ?? null, judge: event.judge_model, count: event.count, done: 0 }
+      break
+    case 'test_judged': {
+      if (judging.value) judging.value.done++
+      // run enregistré noté après coup : ses modèles ne sont pas dans la fenêtre
+      const tests = event.run_id ? null : results[event.model]?.tests
+      const i = tests?.findIndex((t) => t.test_id === event.test_id && t.options?.seed === event.options?.seed) ?? -1
+      if (i !== -1) tests[i] = { ...tests[i], ...event, judge_pending: event.judge_pending ?? false }
+      break
+    }
+    case 'run_judged':
+      judgeFinished.value = !event.pending
+      judging.value = null
+      break
     case 'model_done':
+      judging.value = null
       if (results[event.model]) {
         Object.assign(results[event.model], {
           status: 'done',
@@ -164,6 +191,7 @@ function handleEvent(event) {
       }
       break
     case 'model_stopped': {
+      judging.value = null
       // arrêté seul (annulé ou mis en pause) ; note absente s'il n'avait encore rien passé
       const entry = results[event.model]
       if (entry) {
@@ -177,6 +205,9 @@ function handleEvent(event) {
       // tests écartés par Python faute de capacité (garde-fou, la WebUI filtre déjà) : gardés pour affichage
       if (results[event.model]) results[event.model].skipped = event.test_ids
       break
+    case 'notice': // seulement un juge en panne (le run continue) ; les autres notices sont de simples informations
+      if (event.judge) errorMessage.value = event.message
+      break
     case 'error':
       errorMessage.value = event.message
       // modèle introuvable : jamais démarré, il ne doit pas rester « en attente » (ni compter dans le temps restant)
@@ -187,13 +218,17 @@ function handleEvent(event) {
 
 // `plan` (optionnel) : { modèle: [ids de tests] } — tests propres à chaque modèle, remplace models/testIds
 // `resume` : reprendre le run en pause — le serveur prend plan, réglages et juge dans son fichier
-async function runBenchmark({ models, testIds, judgeModel, options, plan, resume = false }) {
+// `judgeRuns` (ids) : noter les réponses de runs enregistrés, sans relancer leurs modèles ; `rejudge` : même déjà notées
+async function runBenchmark({ models = [], testIds = [], judgeModel, options, plan, judgeRuns, rejudge, resume = false }) {
   if (plan) {
     models = Object.keys(plan)
     testIds = []
   }
   running.value = true
   errorMessage.value = ''
+  judging.value = null
+  judgeOnly.value = !models.length
+  judgeFinished.value = false
   blockedByOtherRun.value = false
   showResultsModal.value = true
   Object.keys(results).forEach((k) => delete results[k])
@@ -214,7 +249,7 @@ async function runBenchmark({ models, testIds, judgeModel, options, plan, resume
     const response = await fetch('/api/benchmark/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(resume ? { resume: true } : plan ? { plan, judgeModel, options } : { models, testIds, judgeModel, options }),
+      body: JSON.stringify(resume ? { resume: true } : plan ? { plan, judgeModel, options } : judgeRuns ? { judgeRuns, rejudge, judgeModel } : { models, testIds, judgeModel, options }),
       signal: abortController.signal,
     })
     if (!response.ok || !response.body) {
@@ -246,6 +281,7 @@ async function runBenchmark({ models, testIds, judgeModel, options, plan, resume
     }
   } finally {
     running.value = false
+    judging.value = null
     runEndedAt.value = Date.now()
     // run coupé (annulation, erreur) : le modèle en cours s'arrête aussi au chronomètre
     for (const model of modelOrder.value) {
@@ -264,7 +300,7 @@ async function pauseBenchmark() {
   pausing.value = true
   try {
     const paused = await $fetch('/api/benchmark/pause', { method: 'POST' })
-    pausedRun.value = paused.remaining ? paused : null
+    pausedRun.value = paused.remaining || paused.judge_runs?.length ? paused : null
   } catch (e) {
     pausing.value = false
     errorMessage.value = e?.data?.statusMessage ?? 'Impossible de mettre le benchmark en pause'
@@ -281,7 +317,7 @@ async function stopModel(model, action) {
   errorMessage.value = ''
   try {
     const { paused } = await $fetch('/api/benchmark/stop-model', { method: 'POST', body: { model, action } })
-    if (paused) pausedRun.value = paused.remaining ? paused : null
+    if (paused) pausedRun.value = paused.remaining || paused.judge_runs?.length ? paused : null
     if (results[model]?.status === 'pending') Object.assign(results[model], { status: 'stopped', stopAction: action, stopping: null })
   } catch (e) {
     if (results[model]) results[model].stopping = null
@@ -325,6 +361,7 @@ async function stopBenchmark() {
 function resetRun() {
   Object.keys(results).forEach((k) => delete results[k])
   modelOrder.value = []
+  judgeOnly.value = false
   runStartedAt.value = null
   runEndedAt.value = null
   expandedModels.value = new Set()
@@ -340,6 +377,9 @@ export function useBenchmarkRun() {
     results,
     modelOrder,
     expandedModels,
+    judging,
+    judgeOnly,
+    judgeFinished,
     showResultsModal,
     onToggleModel,
     modelProgressPercent,

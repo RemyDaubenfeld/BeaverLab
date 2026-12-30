@@ -22,13 +22,13 @@
       <LoadedModelsModal v-if="showLoaded" @close="showLoaded = false" />
 
       <button
-        v-if="benchmarkModelOrder.length"
+        v-if="benchmarkModelOrder.length || benchmarkRunning"
         @click="showResultsModal = true"
         class="ml-2 rounded-bc px-2 py-1 text-sm font-mono text-bc-text-primary hover:bg-bc-surface-alt cursor-pointer"
         :class="benchmarkRunning ? 'text-bc-orange animate-pulse' : ''"
       >
         {{ benchmarkRunning
-          ? `Benchmark ${benchmarkGlobalProgressPercent} %${benchmarkRunWallSec != null ? ` · ${formatClock(benchmarkRunWallSec)}` : ''}${benchmarkRemainingSec != null ? ` · reste ${formatRemaining(benchmarkRemainingSec)}` : ''}`
+          ? benchmarkJudgeOnly ? `Notation${benchmarkJudging ? ` ${benchmarkJudging.done} / ${benchmarkJudging.count}` : '…'}` : `Benchmark ${benchmarkGlobalProgressPercent} %${benchmarkRunWallSec != null ? ` · ${formatClock(benchmarkRunWallSec)}` : ''}${benchmarkRemainingSec != null ? ` · reste ${formatRemaining(benchmarkRemainingSec)}` : ''}`
           : 'Voir le dernier run' }}
       </button>
       <BenchmarkResultsModal v-if="showResultsModal" />
@@ -127,6 +127,8 @@ const {
   globalProgressPercent: benchmarkGlobalProgressPercent,
   runWallSec: benchmarkRunWallSec,
   remainingSec: benchmarkRemainingSec,
+  judging: benchmarkJudging,
+  judgeOnly: benchmarkJudgeOnly,
   showResultsModal,
 } = useBenchmarkRun()
 const { formatClock, formatRemaining } = useBenchmarkFormat()

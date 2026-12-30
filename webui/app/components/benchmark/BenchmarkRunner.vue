@@ -5,9 +5,9 @@
       <PauseCircleIcon class="h-5 w-5 shrink-0 text-bc-warning" />
       <span class="flex-1 min-w-0 text-bc-text-secondary">
         <strong class="text-bc-text-primary">Benchmark en pause</strong> depuis le {{ formatPausedAt(pausedRun.paused_at) }} —
-        {{ pausedRun.remaining }} test{{ pausedRun.remaining > 1 ? 's' : '' }} restant{{ pausedRun.remaining > 1 ? 's' : '' }} sur {{ pausedRun.total }}
-        ({{ Object.keys(pausedRun.plan).length }} modèle{{ Object.keys(pausedRun.plan).length > 1 ? 's' : '' }} :
-        <span class="font-mono">{{ Object.keys(pausedRun.plan).join(', ') }}</span>)
+        {{ formatPausedLeft(pausedRun) }}
+        <template v-if="pausedRun.remaining">({{ Object.keys(pausedRun.plan).length }} modèle{{ Object.keys(pausedRun.plan).length > 1 ? 's' : '' }} :
+        <span class="font-mono">{{ Object.keys(pausedRun.plan).join(', ') }}</span>)</template>
       </span>
       <button
         @click="discardPausedRun"
@@ -59,7 +59,6 @@
           <!-- modèles du fournisseur global seulement (Paramétrage → Général) -->
           <p class="mb-2 text-xs text-bc-text-secondary">
             Modèles de <span class="font-medium text-bc-text-primary">{{ globalProvider.name }}</span>.
-            <template v-if="!ollamaGlobal">Le juge tourne toujours dans Ollama.</template>
           </p>
           <div class="max-h-72 overflow-y-auto space-y-3">
             <div v-for="group in modelGroups" :key="group.id">
@@ -191,10 +190,13 @@
         </label>
         <select
           v-model="judgeModel"
+          aria-label="Modèle juge"
           :disabled="!judgeEnabled || running"
           class="px-2 py-1 text-sm rounded-bc bg-bc-surface-alt border border-bc-border text-bc-text-secondary font-mono disabled:opacity-40"
         >
-          <option v-for="model in modelList" :key="model.name" :value="model.name">{{ model.name }}</option>
+          <optgroup v-for="g in judgeGroups ?? []" :key="g.provider_name" :label="g.provider_name">
+            <option v-for="name in g.models" :key="name" :value="name">{{ name }}</option>
+          </optgroup>
         </select>
         <p v-if="judgeEnabled && !defaultJudgeAvailable" class="text-xs text-bc-warning">
           Juge par défaut "{{ manifest?.default_judge }}" introuvable — choisis un autre modèle.
@@ -384,7 +386,7 @@ const { modelList } = useModels()
 const { categoryLabels, categoryCapability, capabilityGroupLabels, capabilityOrder, categoryIcons, defaultCategoryIcon, categoryRequiredCapabilities } = useTestCategories()
 const { running, remainingSec, expectedEndAt, runBenchmark, pausedRun, loadPausedRun, resumeBenchmark, discardPausedRun } = useBenchmarkRun()
 const formatPausedAt = (iso) => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })
-const { scoreColorClass, formatRemaining, formatTimeOfDay } = useBenchmarkFormat()
+const { scoreColorClass, formatRemaining, formatTimeOfDay, formatPausedLeft } = useBenchmarkFormat()
 
 // Notes du comparatif (leaderboard.json) par modèle : un modèle absent n'a jamais été testé.
 // Rechargées à la fin de chaque run, pour qu'un modèle qui vient d'être testé quitte le filtre.
@@ -574,11 +576,9 @@ function syncSelectedTestsWithAvailability() {
   previousAvailableCategoryIds = new Set(currentAvailable)
 }
 
-const defaultJudgeAvailable = ref(true)
-watch([manifest, modelList], () => {
-  if (!manifest.value?.default_judge || !modelList.value) return
-  defaultJudgeAvailable.value = modelList.value.some((m) => m.name === manifest.value.default_judge)
-})
+const { judgeGroups, loadJudges, judgeAvailable } = useJudges()
+onMounted(loadJudges)
+const defaultJudgeAvailable = computed(() => !manifest.value?.default_judge || judgeAvailable(manifest.value.default_judge))
 
 watch(availableCategoryIds, syncSelectedTestsWithAvailability)
 

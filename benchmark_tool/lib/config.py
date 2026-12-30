@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import os
 
-# Modèle utilisé comme juge LLM (voir score_with_judge() dans benchmark.py).
-# Le créer avec : ollama create benchmark-judge -f Modelfile.judge
+# Modèle utilisé comme juge LLM (voir Judge dans benchmark.py), si Paramétrage → Benchmark n'en fixe pas : modèle
+# d'Ollama, ou « llama.cpp/<preset> ».
 DEFAULT_JUDGE = os.getenv("BENCHMARK_JUDGE", "benchmark-judge:latest")
 
 # URL du serveur Ollama à interroger.

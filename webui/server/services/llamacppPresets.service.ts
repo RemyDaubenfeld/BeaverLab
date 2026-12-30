@@ -281,7 +281,7 @@ export function syncPresets(provider: ProviderSetting): Promise<SyncResult> {
       // 1. Modèles d'Ollama (lien par blob). Ollama injoignable : cette partie est sautée, pas le reste
       const models = where.ollamaDir ? await ollamaModels().catch((e) => { errors.push(`Ollama : ${e instanceof Error ? e.message : e}`); return null; }) : null;
       if (where.ollamaDir && models) {
-        const judge = getSettings().default_judge || 'benchmark-judge:latest';
+        const judges = new Set([getSettings().default_judge, 'benchmark-judge:latest']); // l'ancien juge n'est pas à tester non plus
         const allBlobs = new Set(models.map((m) => m.blob).filter(Boolean));
         const prefix = `${where.ollamaDir}/`;
         const presetBlob = (s: IniSection) => (modelOf(s).startsWith(prefix) ? modelOf(s).slice(prefix.length) : null);
@@ -291,7 +291,7 @@ export function syncPresets(provider: ProviderSetting): Promise<SyncResult> {
         // ajouts : un preset par blob, pour les modèles qui génèrent du texte (pas l'embedding, pas le juge)
         const covered = new Set(sections.map(presetBlob).filter(Boolean));
         for (const m of [...models].sort((a, b) => a.name.localeCompare(b.name))) {
-          if (!m.blob || !m.completion || m.name === judge || covered.has(m.blob)) continue;
+          if (!m.blob || !m.completion || judges.has(m.name) || covered.has(m.blob)) continue;
           covered.add(m.blob);
           const name = presetName(m.name, taken);
           toAdd.push(newSection(m, name, where.ollamaDir));

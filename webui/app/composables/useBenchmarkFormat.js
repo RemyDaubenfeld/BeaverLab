@@ -54,6 +54,13 @@ export function formatTimeOfDay(ms) {
   return date.toLocaleTimeString('fr-FR', { ...day, hour: '2-digit', minute: '2-digit' })
 }
 
+// Ce qui reste d'un run en pause : « 3 tests restants sur 20, et des réponses à noter »
+export function formatPausedLeft({ remaining, total, judge_runs: judgeRuns }) {
+  const tests = remaining ? `${remaining} test${remaining > 1 ? 's' : ''} restant${remaining > 1 ? 's' : ''} sur ${total}` : ''
+  const judge = judgeRuns?.length ? 'des réponses à noter' : ''
+  return tests && judge ? `${tests}, et ${judge}` : tests || (judge && `Il reste ${judge}`)
+}
+
 // Profil d'alimentation enregistré avec un test (power_state() dans benchmark.py) : il change les vitesses
 // (mesuré le 23/11 : 8,1 tok/s en low-power, 10,5 en performance). Absent = test antérieur au 23/11.
 export function formatPower(power) {
@@ -160,5 +167,5 @@ function samplesTitle(test) {
 }
 
 export function useBenchmarkFormat() {
-  return { scoreColorClass, formatDuration, formatRemaining, formatTimeOfDay, formatRunOptions, formatSeconds, ttftTooltip, formatLatency, formatPower, slowPower, speedTooltip, formatClock, repeated, samplesTitle }
+  return { scoreColorClass, formatDuration, formatRemaining, formatTimeOfDay, formatRunOptions, formatSeconds, ttftTooltip, formatLatency, formatPower, slowPower, speedTooltip, formatClock, repeated, samplesTitle, formatPausedLeft }
 }

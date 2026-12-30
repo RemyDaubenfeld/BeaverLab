@@ -5,17 +5,20 @@
   <form class="space-y-5" novalidate @submit.prevent="save('benchmark')">
     <!-- Juge par défaut -->
     <div>
-      <label for="set-judge" class="block text-sm text-bc-text-secondary mb-1">Juge par défaut du benchmark (tourne dans Ollama)</label>
+      <label for="set-judge" class="block text-sm text-bc-text-secondary mb-1">Juge par défaut du benchmark</label>
       <select
         id="set-judge"
         v-model="form.default_judge"
         class="w-80 max-w-full px-2 py-1 rounded-bc bg-bc-surface-alt border border-bc-border font-mono text-sm text-bc-text-primary focus:outline-none focus:border-bc-orange"
       >
         <option value="">Par défaut ({{ defaults.default_judge ?? 'lib/config.py' }})</option>
-        <option v-for="m in modelList ?? []" :key="m.name" :value="m.name">{{ m.name }}</option>
+        <optgroup v-for="g in judgeGroups ?? []" :key="g.provider_name" :label="g.provider_name">
+          <option v-for="name in g.models" :key="name" :value="name">{{ name }}</option>
+        </optgroup>
       </select>
       <p class="mt-1 text-xs text-bc-text-secondary">
-        Présélectionné au lancement d'un benchmark. Un juge texte seul : un modèle multimodal plante quand le juge est forcé sur CPU.
+        Présélectionné au lancement d'un benchmark. Il note les réponses d'un modèle une fois ses tests finis, avec la carte
+        graphique pour lui seul : un gros modèle convient, et ne ralentit pas les mesures.
       </p>
     </div>
 
@@ -80,6 +83,7 @@
 
 <script setup>
 const { form, defaults, customOptions, modelValue, save } = useSettingsForm()
-const { modelList } = useModels()
+const { judgeGroups, loadJudges } = useJudges()
+onMounted(loadJudges)
 const { formatRunOptions } = useBenchmarkFormat()
 </script>

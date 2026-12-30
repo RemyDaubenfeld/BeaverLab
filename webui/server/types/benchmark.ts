@@ -10,6 +10,9 @@ export interface TestBankEntry {
   passages?: string[] // tests « rag » : extraits de documents envoyés comme AnythingLLM le fait
   expect_refusal?: boolean // tests « rag » : information absente, seule la phrase de refus est juste
   rules_only?: boolean // noté par les mots-clés seuls, sans juge (faits exacts à lire dans une image, 14/12)
+  // vérifiés exactement, sans juge (30/12, voir score_exact() dans benchmark.py)
+  expected_json?: Record<string, unknown>
+  expected_patterns?: Array<{ name: string; pattern: string; absent?: boolean }>
   tools?: unknown[]
   expected_tool?: string
   expected_answer?: string
@@ -60,6 +63,9 @@ export interface BenchmarkRunRequest {
   plan?: Record<string, string[]>
   // reprendre le run mis en pause (.data/paused-run.json) : plan, réglages et juge viennent de ce fichier
   resume?: boolean
+  // noter d'abord les réponses en attente de ces runs (ids), sans relancer leurs modèles ; seul, ou avec un plan (reprise)
+  judgeRuns?: string[]
+  rejudge?: boolean // avec judgeRuns : renoter aussi les réponses déjà notées (changement de juge)
 }
 
 // Run mis en pause : les tests qui restaient à passer, avec les réglages et le juge du run d'origine
@@ -69,6 +75,7 @@ export interface PausedRun {
   judgeModel: string | null
   paused_at: string
   run_id: string
+  judge_runs?: string[] // runs dont des réponses attendent encore le juge : notées au début de la reprise
   remaining: number
   total: number
 }
@@ -86,6 +93,10 @@ export interface BenchmarkTestResult {
   tokens_per_sec: number
   elapsed_sec: number
   response_preview: string
+  response?: string // réponse entière, dans les fichiers de run seulement (30/12) : permet de renoter sans relancer
+  judge_pending?: boolean // pas encore notée par le juge : `score` provisoire, hors moyenne et hors comparatif
+  judge_model?: string // juge qui a donné la note (30/12)
+  tested_at?: string // fin du test (30/12) : un vieux run renoté ne remplace pas un test plus récent
   options?: BenchmarkRunOptions // absent des runs antérieurs à l'ajout des options
   // latence (absente des runs antérieurs) : TTFT = chargement + lecture du prompt (+ 1er token)
   ttft_sec?: number | null
@@ -139,6 +150,7 @@ export interface BenchmarkRunSummary {
   id: string
   generated_at: string
   models: Array<{ name: string; avg_score: number; verdict: string }>
+  to_judge: number // réponses pas encore notées par le juge
 }
 
 export type BenchmarkEvent =

@@ -51,6 +51,7 @@
                   <p v-if="test.images?.length"><span class="text-bc-text-secondary">Images :</span> {{ test.images.join(', ') }}</p>
                   <p v-if="test.passages?.length"><span class="text-bc-text-secondary">Extraits ({{ test.passages.length }}) :</span> <span class="whitespace-pre-wrap">{{ test.passages.join('\n---\n') }}</span></p>
                   <p v-if="test.checks?.forbidden?.length"><span class="text-bc-text-secondary">Interdits :</span> {{ test.checks.forbidden.join(', ') }}</p>
+                  <p v-if="test.expected_json || test.expected_patterns"><span class="text-bc-text-secondary">Vérification exacte, sans juge :</span> <span class="whitespace-pre-wrap break-all font-mono">{{ checksText(test, EXACT_CHECK_KEYS) }}</span></p>
                   <p v-if="test.rules_only"><span class="text-bc-text-secondary">Notation :</span> mots-clés seuls, sans juge</p>
                   <p v-if="test.expect_refusal"><span class="text-bc-text-secondary">Réponse attendue :</span> refus (information absente des extraits)</p>
                 </div>
@@ -156,7 +157,15 @@
       </template>
 
       <!-- rag : déjà noté par règles seules ; tool_calling et thinking ont leur propre notation -->
-      <label v-if="!['rag', 'rag_security', 'tool_calling', 'thinking'].includes(form.category)" class="flex items-center gap-2 text-xs text-bc-text-secondary mb-3">
+      <label v-if="canCheckExactly" class="block text-xs text-bc-text-secondary mb-3">
+        Vérification exacte, sans juge (JSON, facultatif)
+        <textarea v-model="form.exactChecksJson" rows="4" placeholder='{"expected_json": {"total": 42, "city": "paris|lutece"}}' class="mt-1 w-full px-3 py-2 rounded-bc bg-bc-surface-alt border border-bc-border text-sm text-bc-text-primary placeholder-bc-text-muted font-mono resize-y"></textarea>
+        <span class="block mt-1 text-bc-text-secondary normal-case">
+          <code class="font-mono">expected_json</code> : valeurs attendues dans l'objet JSON qui termine la réponse (« a|b » l'une ou l'autre, « ~mot » contient, nombres exacts) ·
+          <code class="font-mono">expected_patterns</code> : expressions régulières à trouver, <code class="font-mono">[{"name": …, "pattern": …}]</code>, ou à ne pas trouver avec <code class="font-mono">"absent": true</code>.
+        </span>
+      </label>
+      <label v-if="canCheckExactly" class="flex items-center gap-2 text-xs text-bc-text-secondary mb-3">
         <input v-model="form.rulesOnly" type="checkbox" class="accent-bc-orange" />
         Noter par les mots-clés seuls, sans juge (faits exacts, « a|b » accepté)
       </label>
@@ -240,6 +249,7 @@ const emptyForm = () => ({
   expectedAnswer: '',
   expectedTool: '',
   toolChecksJson: '',
+  exactChecksJson: '',
   toolsJson: '',
   images: '',
   passages: '',
@@ -262,12 +272,16 @@ watch(
   }
 )
 const formError = ref('')
+// rag, outils et thinking ont leur propre notation
+const canCheckExactly = computed(() => !['rag', 'rag_security', 'tool_calling', 'thinking'].includes(form.category))
 const saving = ref(false)
 
 // vérifications facultatives d'un test d'outils (score_tool_test() dans benchmark.py), éditées en JSON
 const TOOL_CHECK_KEYS = ['expected_args', 'expected_calls', 'expect_no_call', 'expected_chain', 'tool_results']
-function toolChecksText(test) {
-  const checks = Object.fromEntries(TOOL_CHECK_KEYS.filter((k) => test[k] !== undefined).map((k) => [k, test[k]]))
+// vérifications exactes des autres tests, sans juge (score_exact() dans benchmark.py)
+const EXACT_CHECK_KEYS = ['expected_json', 'expected_patterns']
+function checksText(test, keys) {
+  const checks = Object.fromEntries(keys.filter((k) => test[k] !== undefined).map((k) => [k, test[k]]))
   return Object.keys(checks).length ? JSON.stringify(checks, null, 2) : ''
 }
 
@@ -294,7 +308,8 @@ function startEdit(categoryId, test) {
     judgeCriteria: test.checks?.judge_criteria ?? '',
     expectedAnswer: test.expected_answer ?? '',
     expectedTool: test.expected_tool ?? '',
-    toolChecksJson: toolChecksText(test),
+    toolChecksJson: checksText(test, TOOL_CHECK_KEYS),
+    exactChecksJson: checksText(test, EXACT_CHECK_KEYS),
     toolsJson: test.tools ? JSON.stringify(test.tools, null, 2) : '',
     images: (test.images ?? []).join(', '),
     passages: (test.passages ?? []).join('\n---\n'),
@@ -317,17 +332,19 @@ async function submit() {
     return
   }
 
-  let toolChecks = {}
-  if (form.category === 'tool_calling' && form.toolChecksJson.trim()) {
+  let extraChecks = {}
+  const checksJson = form.category === 'tool_calling' ? form.toolChecksJson : canCheckExactly.value ? form.exactChecksJson : ''
+  if (checksJson.trim()) {
+    const allowed = form.category === 'tool_calling' ? TOOL_CHECK_KEYS : EXACT_CHECK_KEYS
     try {
-      toolChecks = JSON.parse(form.toolChecksJson)
+      extraChecks = JSON.parse(checksJson)
     } catch {
-      formError.value = 'Les vérifications avancées ne sont pas un JSON valide.'
+      formError.value = 'Les vérifications ne sont pas un JSON valide.'
       return
     }
-    const unknown = Object.keys(toolChecks).filter((k) => !TOOL_CHECK_KEYS.includes(k))
-    if (typeof toolChecks !== 'object' || Array.isArray(toolChecks) || unknown.length) {
-      formError.value = `Vérifications avancées : un objet avec ${TOOL_CHECK_KEYS.join(', ')} seulement${unknown.length ? ` (inconnu : ${unknown.join(', ')})` : ''}.`
+    const unknown = Object.keys(extraChecks ?? {}).filter((k) => !allowed.includes(k))
+    if (!extraChecks || typeof extraChecks !== 'object' || Array.isArray(extraChecks) || unknown.length) {
+      formError.value = `Vérifications : un objet avec ${allowed.join(', ')} seulement${unknown.length ? ` (inconnu : ${unknown.join(', ')})` : ''}.`
       return
     }
   }
@@ -353,9 +370,9 @@ async function submit() {
     },
     ...(tools ? { tools } : {}),
     ...(form.expectedTool.trim() ? { expected_tool: form.expectedTool.trim() } : {}),
-    ...toolChecks,
+    ...extraChecks,
     ...(form.expectedAnswer.trim() ? { expected_answer: form.expectedAnswer.trim() } : {}),
-    ...(form.rulesOnly && !['rag', 'rag_security', 'tool_calling', 'thinking'].includes(form.category) ? { rules_only: true } : {}),
+    ...(form.rulesOnly && canCheckExactly.value ? { rules_only: true } : {}),
     ...(form.category === 'vision' && form.images.trim()
       ? { images: form.images.split(',').map((f) => f.trim()).filter(Boolean) }
       : {}),

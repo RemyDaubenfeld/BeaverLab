@@ -50,6 +50,9 @@ export function toBankEntry(test: Record<string, any>): TestBankEntry {
     ? v as Array<{ name: string; args?: Record<string, unknown> }> : undefined;
   const calls = callList(test.expected_calls);
   const chain = callList(test.expected_chain);
+  const patterns = Array.isArray(test.expected_patterns) && test.expected_patterns.length
+    && test.expected_patterns.every((p: unknown) => plainObject(p) && typeof p.name === 'string' && typeof p.pattern === 'string')
+    ? test.expected_patterns as TestBankEntry['expected_patterns'] : undefined;
   return {
     id: test.id,
     label: test.label,
@@ -62,6 +65,8 @@ export function toBankEntry(test: Record<string, any>): TestBankEntry {
     ...(passages ? { passages } : {}),
     ...(test.expect_refusal === true ? { expect_refusal: true } : {}),
     ...(test.rules_only === true ? { rules_only: true } : {}),
+    ...(plainObject(test.expected_json) && Object.keys(test.expected_json).length ? { expected_json: test.expected_json } : {}),
+    ...(patterns ? { expected_patterns: patterns } : {}),
     ...(Array.isArray(test.tools) && test.tools.length ? { tools: test.tools } : {}),
     ...(typeof test.expected_tool === 'string' && test.expected_tool ? { expected_tool: test.expected_tool } : {}),
     ...(plainObject(test.expected_args) && Object.keys(test.expected_args).length ? { expected_args: test.expected_args } : {}),
@@ -117,15 +122,18 @@ export async function updateTest(originalId: string, category: string, test: Tes
   for (const key of Object.keys(bank)) {
     const idx = bank[key].findIndex((t) => t.id === originalId);
     if (idx !== -1) {
-      bank[key].splice(idx, 1);
+      // même catégorie : le test garde sa place
+      if (key === category) bank[key][idx] = test;
+      else {
+        bank[key].splice(idx, 1);
+        (bank[category] ??= []).push(test);
+      }
       found = true;
       break;
     }
   }
   if (!found) throw new Error(`Test "${originalId}" introuvable`);
 
-  bank[category] ??= [];
-  bank[category].push(test);
   await writeBank(bank);
 }
 

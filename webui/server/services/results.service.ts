@@ -49,6 +49,7 @@ export async function listRuns(): Promise<BenchmarkRunSummary[]> {
       id: filename.replace(/\.json$/, ''),
       generated_at: run.generated_at,
       models: run.models.map((m) => ({ name: m.model, avg_score: m.avg_score, verdict: m.verdict })),
+      to_judge: run.models.reduce((n, m) => n + m.tests.filter((t) => t.judge_pending).length, 0),
     });
   }
 
@@ -134,15 +135,21 @@ const sampleOf = (t: BenchmarkTestResult): BenchmarkTestSample => ({ seed: t.opt
 // Répétitions (même test, autre seed) : un échantillon par seed (`samples`, seulement à partir de deux), note du
 // test = leur moyenne ; le reste de l'entrée est celui du dernier passage. Même seed = passage refait, il remplace
 // l'ancien. Réglages différents (hors seed) ou seed aléatoire (null) : le nouveau passage remplace tout.
-// Même règle que merge_test() dans benchmark.py — garder les deux identiques.
-function mergeTest(existing: BenchmarkTestResult | undefined, incoming: BenchmarkTestResult): BenchmarkTestResult {
+// Test plus ancien que celui du comparatif (`tested_at` : vieux run noté ou renoté après coup) : il n'y ajoute que son
+// échantillon, ou rien. Même règle que merge_test() dans benchmark.py — garder les deux identiques.
+function mergeTest(existing: BenchmarkTestResult | undefined, { response: _whole, ...incoming }: BenchmarkTestResult): BenchmarkTestResult {
   const sample = sampleOf(incoming);
+  const older = !!existing && (existing.tested_at ?? '') > (incoming.tested_at ?? '');
+  if (older) {
+    const current = sampleOf(existing).seed;
+    if (optionsKey(existing) !== optionsKey(incoming) || sample.seed == null || current == null || sample.seed === current) return existing;
+  }
   let samples: BenchmarkTestSample[] = [];
   if (existing && sample.seed != null && optionsKey(existing) === optionsKey(incoming)) {
     samples = (existing.samples ?? [sampleOf(existing)]).filter((s) => s.seed != null && s.seed !== sample.seed);
   }
   samples = [...samples, sample].sort((a, b) => (a.seed ?? -1) - (b.seed ?? -1));
-  const { samples: _ignored, ...merged } = incoming;
+  const { samples: _ignored, ...merged } = older ? existing : incoming;
   if (samples.length > 1) {
     return { ...merged, score: Math.round((samples.reduce((s, x) => s + x.score, 0) / samples.length) * 100) / 100, samples };
   }
@@ -155,7 +162,8 @@ function mergeModelResult(existing: BenchmarkRunModelResult | undefined, incomin
   // manquantes, pas des 0/5. Ils restent dans le run, d'où on peut les relancer. Une erreur ne remplace
   // donc jamais un résultat valide déjà présent.
   for (const t of existing?.tests ?? []) if (!isErrorTest(t)) testsById.set(t.test_id, t);
-  for (const t of incoming.tests) if (!isErrorTest(t)) testsById.set(t.test_id, mergeTest(testsById.get(t.test_id), t));
+  // pas encore notées par le juge : elles entreront une fois notées
+  for (const t of incoming.tests) if (!isErrorTest(t) && !t.judge_pending) testsById.set(t.test_id, mergeTest(testsById.get(t.test_id), t));
   const tests = [...testsById.values()];
 
   const totalTests = tests.length;

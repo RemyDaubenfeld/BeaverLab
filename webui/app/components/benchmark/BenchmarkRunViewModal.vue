@@ -39,6 +39,16 @@
       >
         {{ running ? 'Benchmark en cours…' : retryCount ? `Relancer ${retryCount} test${retryCount > 1 ? 's' : ''}` : 'Aucun test à relancer' }}
       </button>
+      <button
+        v-if="rejudgeCount"
+        type="button"
+        @click="rejudge"
+        :disabled="running || !judge"
+        :title="judge ? `Le juge ${judge} note à nouveau les réponses enregistrées ; les modèles ne sont pas relancés` : 'Aucun juge disponible (Paramétrage → Benchmark)'"
+        class="px-2.5 py-1 rounded-bc border-2 border-bc-border-strong bg-bc-surface font-semibold text-bc-orange-light shadow-bc-hard-sm transition-transform duration-75 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none disabled:border-bc-border disabled:bg-bc-surface-alt disabled:text-bc-text-muted disabled:shadow-none disabled:cursor-not-allowed cursor-pointer"
+      >
+        Renoter {{ rejudgeCount }} réponse{{ rejudgeCount > 1 ? 's' : '' }}
+      </button>
       <p v-if="missingModels.length" class="w-full text-bc-warning">
         Modèle{{ missingModels.length > 1 ? 's' : '' }} supprimé{{ missingModels.length > 1 ? 's' : '' }} depuis ce run, ignoré{{ missingModels.length > 1 ? 's' : '' }} : {{ missingModels.join(', ') }}
       </p>
@@ -54,7 +64,7 @@
           </span>
           <span class="text-sm">
             <span :class="scoreColorClass(model.avg_score)" class="font-medium">{{ model.avg_score }}/5 — {{ model.verdict }}</span>
-            <span class="text-bc-text-secondary">(<template v-if="formatLatency(model.tests)"><span title="TTFT : temps avant le premier token, hors chargement (test qui a chargé le modèle écarté, médiane des autres). Chargement : temps de mise en mémoire du modèle, payé au premier test.">{{ formatLatency(model.tests) }}</span> · </template>{{ model.avg_tokens_per_sec }} tok/s)</span>
+            <span class="text-bc-text-secondary">&nbsp;(<template v-if="formatLatency(model.tests)"><span title="TTFT : temps avant le premier token, hors chargement (test qui a chargé le modèle écarté, médiane des autres). Chargement : temps de mise en mémoire du modèle, payé au premier test.">{{ formatLatency(model.tests) }}</span> · </template>{{ model.avg_tokens_per_sec }} tok/s)</span>
           </span>
         </summary>
         <div class="border-t border-bc-border px-3 pb-3">
@@ -67,7 +77,8 @@
                 :class="isFailed(test) ? 'bg-bc-danger-tint/60' : ''"
               >
                 <td class="py-1 pr-3 text-bc-text-secondary whitespace-nowrap">{{ test.label }}<span v-if="repeated(model.tests, test)" class="ml-1 font-mono text-bc-text-secondary">· seed {{ test.options?.seed }}</span></td>
-                <td class="py-1 pr-3 whitespace-nowrap" :class="scoreColorClass(test.score)">
+                <td v-if="test.judge_pending" class="py-1 pr-3 whitespace-nowrap text-bc-text-secondary">à noter</td>
+                <td v-else class="py-1 pr-3 whitespace-nowrap" :class="scoreColorClass(test.score)" :title="test.judge_model ? `Noté par ${test.judge_model}` : ''">
                   {{ '★'.repeat(test.score) }}{{ '☆'.repeat(5 - test.score) }}
                 </td>
                 <td class="py-1 pr-3 whitespace-nowrap" :class="slowPower(test.power) ? 'text-bc-warning' : 'text-bc-text-secondary'" :title="speedTooltip(test)">{{ test.tokens_per_sec }} tok/s</td>
@@ -103,7 +114,7 @@ const retryCriterion = ref('errors') // 'errors' | 'low'
 
 // en erreur : marqueur explicite des runs récents, sinon repli sur le texte d'erreur des runs plus anciens
 const isError = (test) => test.error === true || (test.response_preview ?? '').startsWith('ERREUR')
-const isFailed = (test) => isError(test) || (retryCriterion.value === 'low' && test.score <= 2)
+const isFailed = (test) => isError(test) || (retryCriterion.value === 'low' && !test.judge_pending && test.score <= 2)
 
 const installed = computed(() => new Set((modelList.value ?? []).map((m) => m.name)))
 // modèles du run supprimés depuis : on ne peut pas les relancer
@@ -145,6 +156,17 @@ function retry() {
   })
   emit('close') // la progression s'affiche dans la fenêtre du run en cours (BenchmarkResultsModal)
 }
+
+// --- Renoter les réponses gardées entières (runs depuis le 30/12) avec le juge par défaut actuel
+const { judge, loadDefaultJudge } = useDefaultJudge()
+onMounted(loadDefaultJudge)
+const rejudgeCount = computed(() => (run.value?.models ?? [])
+  .reduce((n, m) => n + m.tests.filter((t) => t.response && (t.judge_pending || t.judge_score != null)).length, 0))
+function rejudge() {
+  runBenchmark({ judgeRuns: [props.id], rejudge: true, judgeModel: judge.value })
+  emit('close')
+}
+
 const loading = ref(true)
 const error = ref('')
 

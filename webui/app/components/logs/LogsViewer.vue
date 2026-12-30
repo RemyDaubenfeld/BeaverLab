@@ -92,7 +92,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, shallowRef, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { CATEGORIES_BY_KIND, OTHER_CATEGORIES, LEVELS, parseLine } from '~/utils/logLines'
 
 const props = defineProps({
@@ -108,7 +108,7 @@ const MAX_LINES = 5000
 const categories = computed(() => CATEGORIES_BY_KIND[props.source.kind] ?? OTHER_CATEGORIES)
 const defaultCategories = () => categories.value.filter((c) => !c.hidden).map((c) => c.id)
 
-const lines = ref([])
+const lines = shallowRef([]) // remplacé en entier à chaque paquet (flushLines), jamais modifié sur place
 const status = ref('connecting') // connecting | connected | reconnecting | error | closed
 const transport = ref('') // d'où le serveur lit les logs : docker, journalctl… (événement « source » du flux)
 const errorMessage = ref('')
@@ -227,7 +227,29 @@ function scrollToBottom() {
 }
 
 function clearLogs() {
+  pending = []
   lines.value = []
+}
+
+// --- Réception par paquets ---------------------------------------------------------------------
+// À l'ouverture, l'historique arrive d'un coup (des milliers de lignes) : redessiner la page à chaque ligne
+// la figeait plus de 10 s. Les lignes reçues attendent donc au plus FLUSH_MS et s'affichent ensemble.
+const FLUSH_MS = 100
+let pending = []
+let flushTimer = null
+
+function addLine(line) {
+  pending.push(line)
+  flushTimer ??= setTimeout(flushLines, FLUSH_MS)
+}
+
+function flushLines() {
+  clearTimeout(flushTimer)
+  flushTimer = null
+  if (!pending.length) return
+  lines.value = [...lines.value, ...pending].slice(-MAX_LINES)
+  pending = []
+  scrollToBottom()
 }
 
 // --- Téléchargement : les lignes affichées (filtres appliqués), en texte brut ----------------
@@ -255,6 +277,7 @@ function stopLogs() {
   clearTimeout(reconnectTimer)
   es?.close()
   es = null
+  flushLines()
   status.value = 'closed'
 }
 
@@ -287,11 +310,7 @@ function connect() {
 
   es.onmessage = (e) => {
     status.value = 'connected'
-    lines.value.push(parseLine(JSON.parse(e.data), kind))
-    if (lines.value.length > MAX_LINES) {
-      lines.value.splice(0, lines.value.length - MAX_LINES)
-    }
-    scrollToBottom()
+    addLine(parseLine(JSON.parse(e.data), kind))
   }
 
   // erreur envoyée par le serveur (logs introuvables) : pas de reconnexion, le message l'explique
@@ -320,6 +339,7 @@ onMounted(connect)
 onUnmounted(() => {
   stoppedByUser = true
   clearTimeout(reconnectTimer)
+  clearTimeout(flushTimer)
   es?.close()
 })
 </script>

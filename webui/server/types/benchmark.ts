@@ -13,6 +13,8 @@ export interface TestBankEntry {
   // vérifiés exactement, sans juge (30/12, voir score_exact() dans benchmark.py)
   expected_json?: Record<string, unknown>
   expected_patterns?: Array<{ name: string; pattern: string; absent?: boolean }>
+  // code du modèle exécuté dans un bac à sable (30/12, benchmark_tool/lib/sandbox.py) ; le juge note s'il n'y en a pas
+  code_tests?: { name: string; cases: Array<{ name: string; expr: string; expected?: unknown; raises?: string; setup?: string }> }
   tools?: unknown[]
   expected_tool?: string
   expected_answer?: string

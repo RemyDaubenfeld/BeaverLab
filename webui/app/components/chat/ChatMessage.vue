@@ -114,6 +114,16 @@
         {{ copied === 'message' ? 'copié' : 'copier' }}
       </button>
       <button
+        v-if="message.content && !locked"
+        type="button"
+        @click="emit('to-test')"
+        class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center gap-1 rounded-md hover:text-bc-text-primary cursor-pointer transition-opacity"
+        title="Créer un test du benchmark à partir de cette question (par exemple si la réponse est ratée)"
+      >
+        <BeakerIcon class="w-3.5 h-3.5" />
+        en faire un test
+      </button>
+      <button
         v-if="hasRaw"
         type="button"
         @click="emit('raw')"
@@ -129,7 +139,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue'
-import { LightBulbIcon, ChevronDownIcon, ClipboardDocumentIcon, CodeBracketIcon, PencilSquareIcon, ArrowPathIcon, ArrowsRightLeftIcon } from '@heroicons/vue/24/outline'
+import { BeakerIcon, LightBulbIcon, ChevronDownIcon, ClipboardDocumentIcon, CodeBracketIcon, PencilSquareIcon, ArrowPathIcon, ArrowsRightLeftIcon } from '@heroicons/vue/24/outline'
 
 const props = defineProps({
   message: { type: Object, required: true },
@@ -139,7 +149,7 @@ const props = defineProps({
   sendError: { type: String, default: '' }, // pourquoi « régénérer » et « modifier » sont bloqués
   hasRaw: { type: Boolean, default: false }, // requête brute disponible (réponses générées dans cette session)
 })
-const emit = defineEmits(['raw', 'regenerate', 'edit', 'select-variant', 'delete-variant']) // edit : (nouveau texte)
+const emit = defineEmits(['raw', 'to-test', 'regenerate', 'edit', 'select-variant', 'delete-variant']) // edit : (nouveau texte)
 
 // --- Modification d'un message envoyé : le focus revient sur « modifier » après une annulation
 const editing = ref(false)

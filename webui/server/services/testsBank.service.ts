@@ -50,9 +50,23 @@ export function toBankEntry(test: Record<string, any>): TestBankEntry {
     ? v as Array<{ name: string; args?: Record<string, unknown> }> : undefined;
   const calls = callList(test.expected_calls);
   const chain = callList(test.expected_chain);
+  // chaque cas : une expression, et soit la valeur attendue (null compris), soit l'exception attendue
+  const code = test.code_tests;
+  const codeTests = plainObject(code) && typeof code.name === 'string' && /^[A-Za-z_]\w*$/.test(code.name)
+    && Array.isArray(code.cases) && code.cases.length
+    && code.cases.every((c: unknown) => plainObject(c) && typeof c.name === 'string' && typeof c.expr === 'string'
+      && (c.setup === undefined || typeof c.setup === 'string') && ('expected' in c || typeof c.raises === 'string'))
+    ? code as TestBankEntry['code_tests'] : undefined;
   const patterns = Array.isArray(test.expected_patterns) && test.expected_patterns.length
     && test.expected_patterns.every((p: unknown) => plainObject(p) && typeof p.name === 'string' && typeof p.pattern === 'string')
     ? test.expected_patterns as TestBankEntry['expected_patterns'] : undefined;
+  // vérification exacte mal formée : refusée, sinon elle disparaîtrait sans un mot à l'enregistrement
+  if (test.code_tests !== undefined && !codeTests) {
+    throw createError({ statusCode: 400, statusMessage: 'code_tests : un nom de fonction, et des cas avec name, expr, et expected ou raises' });
+  }
+  if (test.expected_patterns !== undefined && !patterns) {
+    throw createError({ statusCode: 400, statusMessage: 'expected_patterns : une liste de { name, pattern }' });
+  }
   return {
     id: test.id,
     label: test.label,
@@ -66,6 +80,7 @@ export function toBankEntry(test: Record<string, any>): TestBankEntry {
     ...(test.expect_refusal === true ? { expect_refusal: true } : {}),
     ...(test.rules_only === true ? { rules_only: true } : {}),
     ...(plainObject(test.expected_json) && Object.keys(test.expected_json).length ? { expected_json: test.expected_json } : {}),
+    ...(codeTests ? { code_tests: codeTests } : {}),
     ...(patterns ? { expected_patterns: patterns } : {}),
     ...(Array.isArray(test.tools) && test.tools.length ? { tools: test.tools } : {}),
     ...(typeof test.expected_tool === 'string' && test.expected_tool ? { expected_tool: test.expected_tool } : {}),

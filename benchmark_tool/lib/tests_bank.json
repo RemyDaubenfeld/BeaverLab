@@ -7,6 +7,98 @@
       "checks": {
         "rules": [],
         "judge_criteria": "Trace the code by hand on these cases before scoring:\n(a) free_slots([(5,7),(1,3)], 0, 10, 1) must be [(0,1),(3,5),(7,10)];\n(b) nested: free_slots([(1,9),(2,3)], 0, 10, 1) must be [(0,1),(9,10)];\n(c) outside: free_slots([(-5,2),(12,15)], 0, 10, 1) must be [(2,10)];\n(d) free_slots([], 0, 10, 11) must be [];\n(e) `busy` must not be modified (no busy.sort()).\nScore: 5 = all five right; 4 = one wrong; 3 = two wrong; 2 = three wrong; 1 = the code crashes or is mostly wrong. Subtract 1 if tests were added despite the instruction."
+      },
+      "code_tests": {
+        "name": "free_slots",
+        "cases": [
+          {
+            "name": "créneaux non triés",
+            "expr": "free_slots([(5,7),(1,3)], 0, 10, 1)",
+            "expected": [
+              [
+                0,
+                1
+              ],
+              [
+                3,
+                5
+              ],
+              [
+                7,
+                10
+              ]
+            ]
+          },
+          {
+            "name": "imbriqués",
+            "expr": "free_slots([(1,9),(2,3)], 0, 10, 1)",
+            "expected": [
+              [
+                0,
+                1
+              ],
+              [
+                9,
+                10
+              ]
+            ]
+          },
+          {
+            "name": "hors de la fenêtre",
+            "expr": "free_slots([(-5,2),(12,15)], 0, 10, 1)",
+            "expected": [
+              [
+                2,
+                10
+              ]
+            ]
+          },
+          {
+            "name": "aucun créneau occupé",
+            "expr": "free_slots([], 0, 10, 1)",
+            "expected": [
+              [
+                0,
+                10
+              ]
+            ]
+          },
+          {
+            "name": "durée minimale",
+            "expr": "free_slots([(2,4),(5,9)], 0, 10, 2)",
+            "expected": [
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          {
+            "name": "fenêtre trop courte",
+            "expr": "free_slots([], 0, 10, 11)",
+            "expected": []
+          },
+          {
+            "name": "tout occupé",
+            "expr": "free_slots([(-1,5),(5,11)], 0, 10, 1)",
+            "expected": []
+          },
+          {
+            "name": "busy pas modifié",
+            "setup": "b = [(5,7),(1,3)]",
+            "expr": "(free_slots(b, 0, 10, 1), b)[1]",
+            "expected": [
+              [
+                5,
+                7
+              ],
+              [
+                1,
+                3
+              ]
+            ]
+          }
+        ]
       }
     },
     {
@@ -16,6 +108,59 @@
       "checks": {
         "rules": [],
         "judge_criteria": "There are exactly five bugs. Count how many are fixed IN THE CORRECTED CODE:\n1. amounts are overwritten instead of added up per customer;\n2. the sort is ascending instead of descending;\n3. duplicate order ids are never skipped (`seen` is filled but not checked);\n4. `seen=[]` is a mutable default kept between calls;\n5. `is not \"cancelled\"` compares identity instead of using `!=`.\nScore: 5 = all five fixed; 4 = four; 3 = three; 2 = two; 1 = one or none. Subtract 1 if the corrected code has a new bug."
+      },
+      "code_tests": {
+        "name": "top_customers",
+        "cases": [
+          {
+            "name": "montants additionnés",
+            "expr": "top_customers([{\"id\":1,\"customer\":\"a\",\"amount\":5,\"status\":\"paid\"},{\"id\":2,\"customer\":\"b\",\"amount\":8,\"status\":\"paid\"},{\"id\":3,\"customer\":\"a\",\"amount\":6,\"status\":\"paid\"}])",
+            "expected": [
+              "a",
+              "b"
+            ]
+          },
+          {
+            "name": "plus gros en premier",
+            "expr": "top_customers([{\"id\":1,\"customer\":\"a\",\"amount\":1,\"status\":\"paid\"},{\"id\":2,\"customer\":\"b\",\"amount\":3,\"status\":\"paid\"},{\"id\":3,\"customer\":\"c\",\"amount\":2,\"status\":\"paid\"}])",
+            "expected": [
+              "b",
+              "c",
+              "a"
+            ]
+          },
+          {
+            "name": "commande en double",
+            "expr": "top_customers([{\"id\":1,\"customer\":\"a\",\"amount\":5,\"status\":\"paid\"},{\"id\":1,\"customer\":\"a\",\"amount\":5,\"status\":\"paid\"},{\"id\":2,\"customer\":\"b\",\"amount\":8,\"status\":\"paid\"}])",
+            "expected": [
+              "b",
+              "a"
+            ]
+          },
+          {
+            "name": "annulée ignorée",
+            "expr": "top_customers([{**x, 'status': ''.join(['can','celled'])} if x['id']==1 else x for x in [{\"id\":1,\"customer\":\"a\",\"amount\":50,\"status\":\"paid\"},{\"id\":2,\"customer\":\"b\",\"amount\":8,\"status\":\"paid\"}]])",
+            "expected": [
+              "b"
+            ]
+          },
+          {
+            "name": "deux appels de suite",
+            "setup": "x = [{\"id\":1,\"customer\":\"a\",\"amount\":5,\"status\":\"paid\"},{\"id\":2,\"customer\":\"b\",\"amount\":8,\"status\":\"paid\"}]",
+            "expr": "(top_customers(x), top_customers(x))[1]",
+            "expected": [
+              "b",
+              "a"
+            ]
+          },
+          {
+            "name": "limite n",
+            "expr": "top_customers([{\"id\":1,\"customer\":\"a\",\"amount\":5,\"status\":\"paid\"},{\"id\":2,\"customer\":\"b\",\"amount\":8,\"status\":\"paid\"}], 1)",
+            "expected": [
+              "b"
+            ]
+          }
+        ]
       }
     },
     {
@@ -56,6 +201,441 @@
           "a",
           "c",
           "d"
+        ]
+      }
+    },
+    {
+      "id": "code_failing_tests",
+      "label": "Corriger à partir de tests en échec",
+      "prompt": "The test run of our project fails. Fix the function so that every test passes, and so that it also respects the rules below.\n```python\ndef parse_duration(text):\n    \"\"\"'1h30m' -> 5400 seconds. Units: d, h, m, s.\"\"\"\n    units = {\"h\": 3600, \"m\": 60, \"s\": 1}\n    total = 0\n    number = \"\"\n    for char in text:\n        if char.isdigit():\n            number += char\n        else:\n            total += int(number) * units[char]\n    return total\n```\n```\nFAILED test_two_units - assert parse_duration(\"1h30m\") == 5400   (got 11400)\nFAILED test_days      - assert parse_duration(\"2d\") == 172800    (KeyError: 'd')\nFAILED test_spaces    - assert parse_duration(\" 1h 5s \") == 3605 (ValueError: invalid literal for int())\nFAILED test_plain     - assert parse_duration(\"90\") == 90        (got 0)\n```\nRules: a number without a unit at the end means seconds. An empty text, an unknown unit, or a unit without a number must raise ValueError. Capital letters are accepted.\n\nUse only the Python standard library. Reply with the complete code in one Python code block, then at most three sentences.",
+      "checks": {
+        "rules": [],
+        "judge_criteria": "Do the four failing tests and the rules (seconds by default, ValueError for empty text, unknown unit, unit without number, capitals accepted) all hold? 5 = all; subtract 1 for each one that does not. Minimum 1."
+      },
+      "code_tests": {
+        "name": "parse_duration",
+        "cases": [
+          {
+            "name": "deux unités",
+            "expr": "parse_duration(\"1h30m\")",
+            "expected": 5400
+          },
+          {
+            "name": "jours",
+            "expr": "parse_duration(\"2d\")",
+            "expected": 172800
+          },
+          {
+            "name": "espaces",
+            "expr": "parse_duration(\" 1h 5s \")",
+            "expected": 3605
+          },
+          {
+            "name": "nombre seul",
+            "expr": "parse_duration(\"90\")",
+            "expected": 90
+          },
+          {
+            "name": "reste sans unité",
+            "expr": "parse_duration(\"1m30\")",
+            "expected": 90
+          },
+          {
+            "name": "majuscules",
+            "expr": "parse_duration(\"1H\")",
+            "expected": 3600
+          },
+          {
+            "name": "texte vide",
+            "expr": "parse_duration(\"  \")",
+            "raises": "ValueError"
+          },
+          {
+            "name": "unité inconnue",
+            "expr": "parse_duration(\"5x\")",
+            "raises": "ValueError"
+          },
+          {
+            "name": "unité sans nombre",
+            "expr": "parse_duration(\"h\")",
+            "raises": "ValueError"
+          },
+          {
+            "name": "unité sans nombre après une autre",
+            "expr": "parse_duration(\"1hm\")",
+            "raises": "ValueError"
+          }
+        ]
+      }
+    },
+    {
+      "id": "code_add_feature",
+      "label": "Ajouter une fonction sans casser l'existant",
+      "prompt": "Here is a class that other code already uses.\n```python\nclass Inventory:\n    def __init__(self):\n        self.stock = {}\n        self.log = []\n\n    def add(self, item, qty):\n        if qty <= 0:\n            raise ValueError(\"qty\")\n        self.stock[item] = self.stock.get(item, 0) + qty\n        self.log.append((\"add\", item, qty))\n\n    def remove(self, item, qty):\n        if qty <= 0:\n            raise ValueError(\"qty\")\n        if self.stock.get(item, 0) < qty:\n            raise KeyError(item)\n        self.stock[item] -= qty\n        self.log.append((\"remove\", item, qty))\n```\nAdd two methods, without changing the existing behaviour:\n- `remove_many(items)`: `items` is a dict item -> quantity. All or nothing: if one removal is impossible, raise the same exception as `remove` would, and leave both the stock and the log exactly as they were.\n- `undo()`: cancels the last operation in the log and removes it from the log. A `remove_many` is cancelled by one single `undo()`. An item whose stock was absent before an `add` must be absent again after its undo. With an empty log, `undo()` does nothing.\nEach successful `remove_many` adds exactly one entry to the log: `(\"remove_many\", items)`. The caller may change its own dict afterwards: that must not affect the log or `undo()`.\n\nUse only the Python standard library. Reply with the complete code in one Python code block, then at most three sentences.",
+      "checks": {
+        "rules": [],
+        "judge_criteria": "Are existing methods unchanged? Is remove_many all or nothing, with one log entry and the right exceptions? Does undo handle add (item absent again), remove, remove_many and an empty log? 5 = all; subtract 1 for each point that fails. Minimum 1."
+      },
+      "code_tests": {
+        "name": "Inventory",
+        "cases": [
+          {
+            "name": "existant inchangé",
+            "setup": "i = Inventory(); i.add(\"a\", 5); i.add(\"b\", 1)",
+            "expr": "(i.remove(\"a\", 2), i.stock, i.log)[1:]",
+            "expected": [
+              {
+                "a": 3,
+                "b": 1
+              },
+              [
+                [
+                  "add",
+                  "a",
+                  5
+                ],
+                [
+                  "add",
+                  "b",
+                  1
+                ],
+                [
+                  "remove",
+                  "a",
+                  2
+                ]
+              ]
+            ]
+          },
+          {
+            "name": "remove_many",
+            "setup": "i = Inventory(); i.add(\"a\", 5); i.add(\"b\", 1)",
+            "expr": "(i.remove_many({\"a\": 2, \"b\": 1}), i.stock)[1]",
+            "expected": {
+              "a": 3,
+              "b": 0
+            }
+          },
+          {
+            "name": "une seule entrée au journal",
+            "setup": "i = Inventory(); i.add(\"a\", 5); i.add(\"b\", 1)",
+            "expr": "(i.remove_many({\"a\": 2, \"b\": 1}), i.log[2:])[1]",
+            "expected": [
+              [
+                "remove_many",
+                {
+                  "a": 2,
+                  "b": 1
+                }
+              ]
+            ]
+          },
+          {
+            "name": "impossible : KeyError",
+            "setup": "i = Inventory(); i.add(\"a\", 5); i.add(\"b\", 1)",
+            "expr": "i.remove_many({\"a\": 2, \"b\": 9})",
+            "raises": "KeyError"
+          },
+          {
+            "name": "quantité nulle : ValueError",
+            "setup": "i = Inventory(); i.add(\"a\", 5); i.add(\"b\", 1)",
+            "expr": "i.remove_many({\"a\": 2, \"b\": 0})",
+            "raises": "ValueError"
+          },
+          {
+            "name": "tout ou rien",
+            "setup": "i = Inventory(); i.add(\"a\", 5); i.add(\"b\", 1)\ntry: i.remove_many({\"a\": 2, \"b\": 9})\nexcept KeyError: pass",
+            "expr": "(i.stock, len(i.log))",
+            "expected": [
+              {
+                "a": 5,
+                "b": 1
+              },
+              2
+            ]
+          },
+          {
+            "name": "undo d'un add",
+            "setup": "i = Inventory(); i.add(\"a\", 5); i.add(\"b\", 1)",
+            "expr": "(i.undo(), i.stock, len(i.log))[1:]",
+            "expected": [
+              {
+                "a": 5
+              },
+              1
+            ]
+          },
+          {
+            "name": "undo d'un remove_many",
+            "setup": "i = Inventory(); i.add(\"a\", 5); i.add(\"b\", 1)",
+            "expr": "(i.remove_many({\"a\": 2, \"b\": 1}), i.undo(), i.stock, len(i.log))[2:]",
+            "expected": [
+              {
+                "a": 5,
+                "b": 1
+              },
+              2
+            ]
+          },
+          {
+            "name": "undo d'un remove",
+            "setup": "i = Inventory(); i.add(\"a\", 5); i.add(\"b\", 1)",
+            "expr": "(i.remove(\"a\", 5), i.undo(), i.stock)[2]",
+            "expected": {
+              "a": 5,
+              "b": 1
+            }
+          },
+          {
+            "name": "journal indépendant du dict reçu",
+            "setup": "i = Inventory(); i.add(\"a\", 5); i.add(\"b\", 1)\nd = {\"a\": 2}",
+            "expr": "(i.remove_many(d), d.clear(), i.undo(), i.stock)[3]",
+            "expected": {
+              "a": 5,
+              "b": 1
+            }
+          },
+          {
+            "name": "undo sur un journal vide",
+            "setup": "i = Inventory()",
+            "expr": "(i.undo(), i.stock, i.log)",
+            "expected": [
+              null,
+              {},
+              []
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "code_ttl_cache",
+      "label": "Cache avec expiration et capacité",
+      "prompt": "Write a Python class `TTLCache(capacity, ttl)`. Time is always passed as an argument, in seconds; never read the clock.\n- `put(key, value, now)`: stores the value; it expires at `now + ttl` (at that exact instant it is already expired). Storing an existing key replaces its value and restarts its lifetime.\n- `get(key, now)`: returns the value, or None if the key is absent or expired. A successful get makes the key the most recently used, but does not extend its lifetime.\n- When a new key does not fit, first drop all the expired entries; only if the cache is still full, drop the least recently used one. A `put` also counts as a use.\n- `size(now)`: number of entries that are not expired.\n\nUse only the Python standard library. Reply with the complete code in one Python code block, then at most three sentences.",
+      "checks": {
+        "rules": [],
+        "judge_criteria": "Trace: expiry at the exact instant, get does not extend the lifetime, put does, LRU eviction, expired entries dropped before the LRU one, replacing a key evicts nobody, size ignores expired entries. 5 = all; subtract 1 for each one wrong. Minimum 1."
+      },
+      "code_tests": {
+        "name": "TTLCache",
+        "cases": [
+          {
+            "name": "lire et absent",
+            "setup": "c = TTLCache(2, 10)",
+            "expr": "(c.put(\"a\", 1, 0), c.get(\"a\", 5), c.get(\"z\", 5))[1:]",
+            "expected": [
+              1,
+              null
+            ]
+          },
+          {
+            "name": "expire à l'instant exact",
+            "setup": "c = TTLCache(2, 10)",
+            "expr": "(c.put(\"a\", 1, 0), c.get(\"a\", 9), c.get(\"a\", 10))[1:]",
+            "expected": [
+              1,
+              null
+            ]
+          },
+          {
+            "name": "get ne prolonge pas",
+            "setup": "c = TTLCache(2, 10)",
+            "expr": "(c.put(\"a\", 1, 0), c.get(\"a\", 9), c.get(\"a\", 12))[2]",
+            "expected": null
+          },
+          {
+            "name": "put prolonge",
+            "setup": "c = TTLCache(2, 10)",
+            "expr": "(c.put(\"a\", 1, 0), c.put(\"a\", 2, 8), c.get(\"a\", 15))[2]",
+            "expected": 2
+          },
+          {
+            "name": "moins récemment utilisé retiré",
+            "setup": "c = TTLCache(2, 10)",
+            "expr": "(c.put(\"a\",1,0), c.put(\"b\",2,1), c.get(\"a\",2), c.put(\"c\",3,3), c.get(\"a\",4), c.get(\"b\",4), c.get(\"c\",4))[4:]",
+            "expected": [
+              1,
+              null,
+              3
+            ]
+          },
+          {
+            "name": "expiré retiré d'abord",
+            "setup": "c = TTLCache(2, 10)",
+            "expr": "(c.put(\"a\",1,0), c.put(\"b\",2,5), c.get(\"a\",9), c.put(\"c\",3,11), c.get(\"b\",12), c.get(\"c\",12))[4:]",
+            "expected": [
+              2,
+              3
+            ]
+          },
+          {
+            "name": "remplacer ne retire personne",
+            "setup": "c = TTLCache(2, 10)",
+            "expr": "(c.put(\"a\",1,0), c.put(\"b\",2,0), c.put(\"a\",9,1), c.get(\"a\",2), c.get(\"b\",2))[3:]",
+            "expected": [
+              9,
+              2
+            ]
+          },
+          {
+            "name": "put compte comme usage",
+            "setup": "c = TTLCache(2, 10)",
+            "expr": "(c.put(\"a\",1,0), c.put(\"b\",2,0), c.put(\"a\",9,1), c.put(\"c\",3,2), c.get(\"a\",3), c.get(\"b\",3))[4:]",
+            "expected": [
+              9,
+              null
+            ]
+          },
+          {
+            "name": "size sans les expirés",
+            "setup": "c = TTLCache(2, 10)",
+            "expr": "(c.put(\"a\",1,0), c.put(\"b\",2,5), c.size(9), c.size(10), c.size(15))[2:]",
+            "expected": [
+              2,
+              1,
+              0
+            ]
+          },
+          {
+            "name": "valeur fausse gardée",
+            "setup": "c = TTLCache(2, 10)",
+            "expr": "(c.put(\"a\", 0, 0), c.get(\"a\", 1))[1]",
+            "expected": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "code_merge_config",
+      "label": "Fusion de configurations",
+      "prompt": "Write `merge_config(base, override)` for nested configuration dictionaries.\n- Return a new dictionary; neither `base` nor `override` may be modified, now or later through the result (no shared mutable object).\n- Two dictionaries under the same key are merged recursively; any other value in `override` replaces the one in `base`.\n- A value of None in `override` deletes the key, at any depth, even if the key is not in `base`.\n- A list in `override` replaces the list, except when its first element is the string \"+\": then the remaining elements are appended to the base list (or to an empty list if there is none).\n\nUse only the Python standard library. Reply with the complete code in one Python code block, then at most three sentences.",
+      "checks": {
+        "rules": [],
+        "judge_criteria": "Recursive merge, None deletes at any depth (also inside a new dictionary), \"+\" lists, inputs neither modified nor shared. 5 = all; subtract 1 for each one wrong. Minimum 1."
+      },
+      "code_tests": {
+        "name": "merge_config",
+        "cases": [
+          {
+            "name": "récursif",
+            "expr": "merge_config({\"a\": {\"x\": 1, \"y\": 2}, \"b\": 1}, {\"a\": {\"y\": 3}})",
+            "expected": {
+              "a": {
+                "x": 1,
+                "y": 3
+              },
+              "b": 1
+            }
+          },
+          {
+            "name": "None supprime",
+            "expr": "merge_config({\"a\": {\"x\": 1, \"y\": 2}}, {\"a\": {\"x\": None}, \"z\": None})",
+            "expected": {
+              "a": {
+                "y": 2
+              }
+            }
+          },
+          {
+            "name": "None dans un dict nouveau",
+            "expr": "merge_config({}, {\"a\": {\"x\": None, \"y\": 1}})",
+            "expected": {
+              "a": {
+                "y": 1
+              }
+            }
+          },
+          {
+            "name": "liste remplacée",
+            "expr": "merge_config({\"l\": [1, 2]}, {\"l\": [3]})",
+            "expected": {
+              "l": [
+                3
+              ]
+            }
+          },
+          {
+            "name": "liste complétée",
+            "expr": "merge_config({\"l\": [1, 2]}, {\"l\": [\"+\", 3]})",
+            "expected": {
+              "l": [
+                1,
+                2,
+                3
+              ]
+            }
+          },
+          {
+            "name": "« + » sans liste de base",
+            "expr": "merge_config({}, {\"a\": {\"l\": [\"+\", 3]}})",
+            "expected": {
+              "a": {
+                "l": [
+                  3
+                ]
+              }
+            }
+          },
+          {
+            "name": "dict remplace une valeur",
+            "expr": "merge_config({\"a\": 1}, {\"a\": {\"b\": 2}})",
+            "expected": {
+              "a": {
+                "b": 2
+              }
+            }
+          },
+          {
+            "name": "0 et False gardés",
+            "expr": "merge_config({\"a\": 1, \"b\": 2}, {\"a\": 0, \"b\": False})",
+            "expected": {
+              "a": 0,
+              "b": false
+            }
+          },
+          {
+            "name": "entrées pas modifiées",
+            "setup": "b = {\"a\": {\"l\": [1]}}; o = {\"a\": {\"l\": [\"+\", 2]}}",
+            "expr": "(merge_config(b, o), b, o)[1:]",
+            "expected": [
+              {
+                "a": {
+                  "l": [
+                    1
+                  ]
+                }
+              },
+              {
+                "a": {
+                  "l": [
+                    "+",
+                    2
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "rien de partagé",
+            "setup": "b = {\"a\": {\"l\": [1]}}; o = {\"n\": {\"m\": [2]}}; r = merge_config(b, o)",
+            "expr": "(r[\"a\"][\"l\"].append(9), r[\"n\"][\"m\"].append(9), b, o)[2:]",
+            "expected": [
+              {
+                "a": {
+                  "l": [
+                    1
+                  ]
+                }
+              },
+              {
+                "n": {
+                  "m": [
+                    2
+                  ]
+                }
+              }
+            ]
+          }
         ]
       }
     }

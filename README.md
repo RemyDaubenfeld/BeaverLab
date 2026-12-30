@@ -47,19 +47,22 @@ BeaverLab is one Nuxt WebUI that lets you:
 ### Chat
 
 - Conversations are saved to `webui/.data/conversations/`.
+- Regenerated replies and edited messages are kept as variants you can switch between.
+- Any reply can be turned into a benchmark test (« en faire un test »).
 - Sampling options are checked against the limits of each engine.
 - Markdown is rendered with code highlighting. HTML written by a model is never interpreted.
 - Only one engine uses the GPU at a time: the other is unloaded before the answer.
 
 ### Benchmark
 
-- **72 tests in 16 categories**:
+- **77 tests in 16 categories**:
   - general tasks: code, chat, reasoning, instruction following, summarization, extraction, classification, data analysis, translation;
   - code: security, code style;
   - capability tests: tool calling (including parallel and chained calls), vision, thinking (run twice, thinking on then off);
   - RAG: invented documents, scored by rules;
   - RAG security: instructions hidden in the documents, which the model must not follow.
 - **Scoring.** Most tests are scored by rules, the rest by an LLM judge that runs once a model has finished its tests. Full responses are kept, so a saved run can be scored again with another judge.
+- **Executed code.** The code a model writes is run in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox (Linux: no network, no personal files, limited memory and time) and its results are compared with the expected ones. Without `bwrap`, or with `BENCHMARK_RUN_CODE=0`, that code is never run and the judge scores it instead.
 - **Runs.** Pause and resume, re-run failed tests, edit the test bank from the UI.
 - **Repeats.** Run the same tests again with other seeds: the leaderboard then shows the average score and its standard deviation.
 - **Three tabs:**
@@ -212,6 +215,7 @@ python benchmark_tool/benchmark.py --manifest                                   
 | `OLLAMA_BASE_URL` | benchmark | `http://localhost:11434` (the WebUI passes its own setting) |
 | `LLAMACPP_BASE_URL`, `LLAMACPP_API_KEY` | benchmark | `http://localhost:11435` (the WebUI passes the first llama.cpp provider) |
 | `BENCHMARK_JUDGE` | benchmark | `benchmark-judge:latest` |
+| `BENCHMARK_RUN_CODE` | benchmark | on (`0`: never run the code written by models) |
 | `BENCHMARK_TEMPERATURE`, `BENCHMARK_NUM_CTX`, `BENCHMARK_NUM_PREDICT`, `BENCHMARK_SEED`, `BENCHMARK_THINKING_TIME_LIMIT` | benchmark | see `benchmark_tool/lib/config.py` |
 | `BENCHMARK_PYTHON_BIN` | WebUI | `python3` |
 | `OLLAMA_DOCKER_CONTAINER` | WebUI | `ollama` |

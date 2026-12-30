@@ -1,6 +1,6 @@
 <template>
   <Modal size="xl" @close="emit('close')">
-    <template #header>{{ view === 'form' ? (editingId ? 'Modifier le test' : 'Nouveau test') : 'Gérer les tests' }}</template>
+    <template #header>{{ view === 'list' ? 'Gérer les tests' : editingId ? 'Modifier le test' : draft ? 'Nouveau test depuis le chat' : 'Nouveau test' }}</template>
 
     <!-- ───────────────────────── Liste ───────────────────────── -->
     <div v-if="view === 'list'">
@@ -51,7 +51,7 @@
                   <p v-if="test.images?.length"><span class="text-bc-text-secondary">Images :</span> {{ test.images.join(', ') }}</p>
                   <p v-if="test.passages?.length"><span class="text-bc-text-secondary">Extraits ({{ test.passages.length }}) :</span> <span class="whitespace-pre-wrap">{{ test.passages.join('\n---\n') }}</span></p>
                   <p v-if="test.checks?.forbidden?.length"><span class="text-bc-text-secondary">Interdits :</span> {{ test.checks.forbidden.join(', ') }}</p>
-                  <p v-if="test.expected_json || test.expected_patterns"><span class="text-bc-text-secondary">Vérification exacte, sans juge :</span> <span class="whitespace-pre-wrap break-all font-mono">{{ checksText(test, EXACT_CHECK_KEYS) }}</span></p>
+                  <p v-if="test.expected_json || test.expected_patterns || test.code_tests"><span class="text-bc-text-secondary">Vérification exacte, sans juge :</span> <span class="whitespace-pre-wrap break-all font-mono">{{ checksText(test, EXACT_CHECK_KEYS) }}</span></p>
                   <p v-if="test.rules_only"><span class="text-bc-text-secondary">Notation :</span> mots-clés seuls, sans juge</p>
                   <p v-if="test.expect_refusal"><span class="text-bc-text-secondary">Réponse attendue :</span> refus (information absente des extraits)</p>
                 </div>
@@ -64,9 +64,28 @@
       <p v-if="deleteError" class="mt-3 text-sm text-bc-danger">{{ deleteError }}</p>
     </div>
 
+    <!-- ───────────────────────── Créé depuis le chat ───────────────────────── -->
+    <div v-else-if="view === 'created'" class="text-sm text-bc-text-secondary">
+      <p role="status">Test <code class="font-mono text-bc-text-primary">{{ form.id }}</code> ajouté à la banque. Il se lance depuis la page Benchmark, onglet Tests.</p>
+      <div class="mt-4 flex justify-end gap-2">
+        <button type="button" @click="emit('close')" class="px-3 py-1.5 text-sm rounded-bc border-2 border-bc-border-strong shadow-bc-hard-sm bg-bc-surface text-bc-text-primary hover:bg-bc-surface-alt cursor-pointer transition-transform duration-75 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none">Rester dans le chat</button>
+        <NuxtLink to="/benchmark" class="px-3 py-1.5 text-sm rounded-bc border-2 border-bc-border-strong shadow-bc-hard-sm bg-bc-orange text-bc-ink cursor-pointer transition-transform duration-75 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none">Ouvrir le Benchmark</NuxtLink>
+      </div>
+    </div>
+
     <!-- ───────────────────────── Formulaire ───────────────────────── -->
     <div v-else>
-      <button @click="view = 'list'" class="text-xs text-bc-text-secondary hover:text-bc-text-primary mb-3 cursor-pointer">← Retour à la liste</button>
+      <template v-if="draft">
+        <p v-for="warning in draft.warnings" :key="warning" class="mb-2 rounded-bc border border-bc-warning-dark bg-bc-warning-tint px-3 py-1.5 text-xs text-bc-warning">{{ warning }}</p>
+        <details class="group mb-3 rounded-bc border border-bc-border bg-bc-surface-alt text-xs text-bc-text-secondary">
+          <summary class="flex cursor-pointer select-none items-center gap-2 px-3 py-2">
+            <span class="min-w-0 break-words">Réponse obtenue dans le chat<template v-if="draft.model"> (<span class="font-mono text-bc-text-primary">{{ draft.model }}</span>)</template>, pour écrire les critères</span>
+            <ChevronDownIcon class="h-4 w-4 shrink-0 text-bc-text-muted transition-transform group-open:rotate-180" />
+          </summary>
+          <div class="max-h-60 overflow-y-auto whitespace-pre-wrap break-words px-3 pb-3">{{ draft.reply }}</div>
+        </details>
+      </template>
+      <button v-else @click="view = 'list'" class="text-xs text-bc-text-secondary hover:text-bc-text-primary mb-3 cursor-pointer">← Retour à la liste</button>
 
       <div class="grid grid-cols-2 gap-3 mb-3">
         <label class="text-xs text-bc-text-secondary">
@@ -162,7 +181,8 @@
         <textarea v-model="form.exactChecksJson" rows="4" placeholder='{"expected_json": {"total": 42, "city": "paris|lutece"}}' class="mt-1 w-full px-3 py-2 rounded-bc bg-bc-surface-alt border border-bc-border text-sm text-bc-text-primary placeholder-bc-text-muted font-mono resize-y"></textarea>
         <span class="block mt-1 text-bc-text-secondary normal-case">
           <code class="font-mono">expected_json</code> : valeurs attendues dans l'objet JSON qui termine la réponse (« a|b » l'une ou l'autre, « ~mot » contient, nombres exacts) ·
-          <code class="font-mono">expected_patterns</code> : expressions régulières à trouver, <code class="font-mono">[{"name": …, "pattern": …}]</code>, ou à ne pas trouver avec <code class="font-mono">"absent": true</code>.
+          <code class="font-mono">expected_patterns</code> : expressions régulières à trouver, <code class="font-mono">[{"name": …, "pattern": …}]</code>, ou à ne pas trouver avec <code class="font-mono">"absent": true</code> ·
+          <code class="font-mono">code_tests</code> : code du modèle exécuté dans un bac à sable, <code class="font-mono">{"name": "ma_fonction", "cases": [{"name": …, "expr": "ma_fonction(2)", "expected": 4}]}</code> (<code class="font-mono">"raises": "ValueError"</code> pour une erreur attendue). Sans bac à sable, le juge note avec les critères ci-dessus.
         </span>
       </label>
       <label v-if="canCheckExactly" class="flex items-center gap-2 text-xs text-bc-text-secondary mb-3">
@@ -197,11 +217,14 @@ import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { ChevronDownIcon } from '@heroicons/vue/24/outline'
 import Modal from '~/components/Modal.vue'
 
+const props = defineProps({
+  draft: { type: Object, default: null }, // test préparé depuis une réponse du chat (utils/replyToTest.js) : formulaire seul
+})
 const emit = defineEmits(['close', 'changed'])
 
 const { categoryLabels, categoryCapability, capabilityGroupLabels, capabilityOrder, knownCategories, categoryIcons, defaultCategoryIcon } = useTestCategories()
 
-const view = ref('list')
+const view = ref(props.draft ? 'form' : 'list')
 const bank = ref({}) // { [category]: TestBankEntry[] }
 const loading = ref(true)
 const loadError = ref('')
@@ -219,7 +242,11 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(load)
+onMounted(async () => {
+  await load()
+  // identifiant déjà pris dans la banque : proposer le suivant, sauf s'il a été modifié entre-temps
+  if (props.draft && form.id === props.draft.id) form.id = freeTestId(form.id, Object.values(bank.value).flat().map((t) => t.id))
+})
 
 const totalTestCount = computed(() => Object.values(bank.value).reduce((sum, tests) => sum + tests.length, 0))
 
@@ -259,6 +286,10 @@ const emptyForm = () => ({
 })
 
 const form = reactive(emptyForm())
+if (props.draft) {
+  const { category, id, label, prompt } = props.draft
+  Object.assign(form, { group: categoryCapability[category] ?? 'completion', category, id, label, prompt })
+}
 const editingId = ref(null)
 
 // Quand le groupe de capacité change, la sous-catégorie sélectionnée peut ne
@@ -279,7 +310,7 @@ const saving = ref(false)
 // vérifications facultatives d'un test d'outils (score_tool_test() dans benchmark.py), éditées en JSON
 const TOOL_CHECK_KEYS = ['expected_args', 'expected_calls', 'expect_no_call', 'expected_chain', 'tool_results']
 // vérifications exactes des autres tests, sans juge (score_exact() dans benchmark.py)
-const EXACT_CHECK_KEYS = ['expected_json', 'expected_patterns']
+const EXACT_CHECK_KEYS = ['expected_json', 'expected_patterns', 'code_tests']
 function checksText(test, keys) {
   const checks = Object.fromEntries(keys.filter((k) => test[k] !== undefined).map((k) => [k, test[k]]))
   return Object.keys(checks).length ? JSON.stringify(checks, null, 2) : ''
@@ -359,6 +390,13 @@ async function submit() {
     }
   }
 
+  // sans critères ni vérification, le juge n'aurait rien à comparer : sa note ne voudrait rien dire
+  if (canCheckExactly.value && !form.judgeCriteria.trim() && !form.expectedAnswer.trim() && !Object.keys(extraChecks).length
+    && !(form.rulesOnly && form.rules.trim())) {
+    formError.value = 'Écris les critères du juge, une réponse type ou une vérification exacte : sans eux, le test ne peut pas être noté.'
+    return
+  }
+
   const test = {
     id: form.id.trim(),
     label: form.label.trim(),
@@ -393,7 +431,7 @@ async function submit() {
     }
     await load()
     emit('changed')
-    view.value = 'list'
+    view.value = props.draft ? 'created' : 'list'
   } catch (e) {
     formError.value = e.data?.statusMessage ?? "Erreur lors de l'enregistrement"
   } finally {

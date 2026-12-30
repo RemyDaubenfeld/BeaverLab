@@ -22,6 +22,7 @@
         @select-variant="showVariant"
         @delete-variant="removeVariant(message.id)"
         @raw="emit('raw', message)"
+        @to-test="emit('to-test', message)"
       />
     </div>
   </div>
@@ -31,7 +32,7 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { ChatBubbleLeftRightIcon } from '@heroicons/vue/24/outline'
 
-const emit = defineEmits(['raw']) // réponse dont on veut voir la requête brute
+const emit = defineEmits(['raw', 'to-test']) // réponse : voir sa requête brute, en faire un test du benchmark
 
 const props = defineProps({
   thinkParam: { type: Boolean, default: null }, // réflexion : true/false pour un modèle qui sait réfléchir, null sinon

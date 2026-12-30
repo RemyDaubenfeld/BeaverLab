@@ -24,6 +24,7 @@ from client.llamacpp_client import LlamaCppClient
 from client.openai_client import OpenAICompatClient
 from lib.config import (DEFAULT_JUDGE, DEFAULT_HOST, DEFAULT_LLAMACPP_HOST, LLAMACPP_API_KEY, DEFAULT_TEMPERATURE, DEFAULT_NUM_CTX, DEFAULT_NUM_PREDICT,
                         DEFAULT_SEED, THINKING_TIME_LIMIT_SEC)
+from lib import sandbox
 from lib.control import CONTROL, ModelStopped
 from lib.tests_bank import TESTS
 
@@ -1293,11 +1294,25 @@ def benchmark_model(
                     emit_json({"event": "test_result", "model": model, **without_response(entry)})
                 continue
 
+            # Réponse commencée puis coupée, alors que la réflexion avait pris l'essentiel de la limite (Qwen4 35B, 30/12 :
+            # 1 000 caractères de code après ~3 800 tokens de réflexion, « SyntaxError » noté 1/5) : mesure invalide aussi.
+            # Coupée sans réflexion, ou après une réponse plus longue qu'elle (texte qui boucle) : échec du modèle, noté.
+            if not tool_test and run["done_reason"] == "length" and run["thinking_chars"] > len(run["response"]):
+                entry = error_entry(test, f"Réponse coupée après une longue réflexion : {limit_reason(run, RUN_OPTIONS)} — "
+                                    "augmenter « Tokens max » (ou le contexte) pour les modèles à raisonnement", run)
+                if verbose:
+                    print(entry["weaknesses"])
+                record(entry)
+                if stream_json:
+                    emit_json({"event": "test_result", "model": model, **without_response(entry)})
+                continue
+
             total_tokens += run["tokens"]
             total_time += run["elapsed_sec"]
 
             response = run["response"]
             checks = test["checks"]
+            run_code = False
 
             if tool_test:
                 # Tests "tool_calling" : scorés sur l'appel d'outil, pas sur le texte
@@ -1308,6 +1323,10 @@ def benchmark_model(
             elif test_category(test) in RAG_CATEGORIES:
                 # fidélité aux extraits, notée par règles seulement (voir score_rag())
                 final_score, strengths, weaknesses = score_rag(response, test)
+                rule_score = final_score
+            elif run_code := bool(test.get("code_tests")) and sandbox.available():
+                # code écrit par le modèle : exécuté dans un bac à sable (lib/sandbox.py), ou jugé s'il n'y en a pas
+                final_score, strengths, weaknesses = sandbox.score_code(response, test["code_tests"])
                 rule_score = final_score
             elif test.get("expected_json") or test.get("expected_patterns"):
                 final_score, strengths, weaknesses = score_exact(response, test)
@@ -1322,7 +1341,7 @@ def benchmark_model(
                 final_score = rule_score  # provisoire si un juge passe ensuite (`judge_pending`)
                 strengths, weaknesses = "", ", ".join(missing)
 
-            to_judge = judge is not None and rule_score is not None and test_category(test) not in RAG_CATEGORIES \
+            to_judge = judge is not None and rule_score is not None and not run_code and test_category(test) not in RAG_CATEGORIES \
                 and not any(test.get(k) for k in ("rules_only", "expected_json", "expected_patterns"))
             if verbose:
                 stars = "★" * final_score + "☆" * (5 - final_score)

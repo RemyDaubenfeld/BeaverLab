@@ -1,6 +1,7 @@
 import { MODEL_NAME_RE } from '#shared/modelName';
 import { clearPausedRun, getPausedRun, isBenchmarkRunning, runBenchmarkStream } from '../../services/benchmark.service';
 import { refuseDuringTuning } from '../../services/presetTuning.service';
+import { refuseDuringArena } from '../../services/arenaQuestion.service';
 import { syncLeaderboardFromRun } from '../../services/results.service';
 import type { BenchmarkRunOptions, BenchmarkRunRequest } from '../../types/benchmark';
 
@@ -77,6 +78,7 @@ export default defineEventHandler(async (event) => {
   const options = validateOptions(body.options);
   // deux runs à la fois se partagent le GPU (chacun deux fois plus lent) et empêchent Ollama de décharger le modèle
   refuseDuringTuning();
+  refuseDuringArena();
   if (await isBenchmarkRunning()) {
     throw createError({
       statusCode: 409,

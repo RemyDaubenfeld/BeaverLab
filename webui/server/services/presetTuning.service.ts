@@ -9,6 +9,7 @@ import { readGgufInfo } from './gguf.service';
 import { readPreset, updatePreset } from './llamacppPresets.service';
 import { getLoadedModels, unloadModel } from './ollama.service';
 import { MARGIN_MIB, tunePreset, type Measure, type Trial, type TrialResult, type TuningResult } from './presetTuning';
+import { recordTuning } from './presetTuningRecords.service';
 import { authHeaders, readContainer, type ContainerInfo } from './providers.service';
 import { getSettings, type ProviderSetting } from './settings.service';
 
@@ -275,6 +276,8 @@ export async function prepareTuning(provider: ProviderSetting, preset: string, s
         // sans « parallel = 1 », les réglages actuels ne sont pas vraiment ceux qui ont été mesurés
         if (values.parallel !== '1') result.keepCurrent = false;
         lastResults.set(resultKey(provider, preset), result);
+        // rien à appliquer : les réglages actuels viennent d'être confirmés
+        if (result.keepCurrent) recordTuning(provider.id, preset, values, result.trials[0]!);
         emit({ event: 'done', best: result.best, keepCurrent: result.keepCurrent });
       } catch (e) {
         if (!signal.aborted) emit({ event: 'error', message: e instanceof Error ? e.message : String(e) });
@@ -302,4 +305,6 @@ export async function applyTuning(provider: ProviderSetting, preset: string, tri
     'n-cpu-moe': `réglage automatique du ${date} : ${n(t.gen)} tok/s, ${t.freeMib ?? '?'} Mio de VRAM libres`,
     'ubatch-size': `réglage automatique du ${date} : lecture du prompt ${n(t.read)} tok/s`,
   });
+  const written = await readPreset(info, preset);
+  if (written) recordTuning(provider.id, preset, { ...written.common, ...written.own }, t);
 }

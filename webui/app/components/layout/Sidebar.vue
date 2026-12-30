@@ -102,12 +102,13 @@
 </template>
 
 <script setup>
-import { HomeIcon, ChartBarIcon, ChatBubbleLeftRightIcon, CircleStackIcon, ExclamationCircleIcon, WrenchScrewdriverIcon, ServerIcon } from '@heroicons/vue/24/outline'
+import { HomeIcon, ChartBarIcon, ChatBubbleLeftRightIcon, CircleStackIcon, ExclamationCircleIcon, WrenchScrewdriverIcon, ServerIcon, TrophyIcon } from '@heroicons/vue/24/outline'
 
 const navigation = [
   { name: 'WebUI', href: '/webui', icon: ChatBubbleLeftRightIcon },
   { name: 'Modèles', href: '/models', icon: CircleStackIcon },
   { name: 'Benchmark', href: '/benchmark', icon: ChartBarIcon },
+  { name: 'Arena', href: '/arena', icon: TrophyIcon },
   { name: 'Paramétrage', href: '/settings', icon: WrenchScrewdriverIcon},
   { name: 'Plugins', href: '/plugins', icon: ServerIcon},
   { name: 'Logs', href: '/logs', icon: ExclamationCircleIcon }

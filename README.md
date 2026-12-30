@@ -74,13 +74,19 @@ BeaverLab is one Nuxt WebUI that lets you:
 - **Measurement conditions** are stored with each result: power profile, engine version, RAM. Tokens per second are only comparable under the same conditions.
 - **Command line.** The same tool runs without the WebUI (see [Benchmark from the command line](#benchmark-from-the-command-line)).
 
+### Arena
+
+- **Blind duels.** Two replies to the same question, side by side, without the model names. You vote A, B, tie or neither, then the names and speeds are revealed.
+- **Two sources**: replies already stored by your benchmark runs (nothing is generated), or your own question, answered by two models one after the other.
+- **Ranking** (Bradley-Terry), computed from all votes at once, and how often the benchmark's judge agrees with you. Votes never change the benchmark leaderboard.
+
 ### Providers
 
 Ollama is always there: it stores the models. You can add other providers:
 
 | Type | What it is | What the WebUI does with it |
 |---|---|---|
-| **llama.cpp** | `llama-server` in router mode, one preset per model | Keeps `models.ini` in sync with your Ollama models and your own GGUF files. Edits presets (`n-cpu-moe`, `n-gpu-layers`, `ctx-size`, sampling). Restarts the container when needed. |
+| **llama.cpp** | `llama-server` in router mode, one preset per model | Keeps `models.ini` in sync with your Ollama models and your own GGUF files. Edits presets (`n-cpu-moe`, `n-gpu-layers`, `ctx-size`, sampling), and can tune `n-cpu-moe` and `ubatch-size` of MoE models by real trials. Restarts the container when needed. |
 | **OpenAI-compatible** | any server with `/v1/models` and `/v1/chat/completions` | Chat and benchmark. Reads capabilities from `/props` when the server provides it. Extra controls for Strata (unload/load, settings, model catalog). |
 | **Online service** | a free hosted API (OpenRouter `:free`, Groq, an Ollama tunnel on Kaggle…) | You declare the models and their capabilities by hand. The benchmark retries on HTTP 429/503/529, and online results are kept out of the speed records. |
 
@@ -233,11 +239,11 @@ The Ollama address, the providers and the defaults are set in the WebUI and save
 
 ```text
 webui/                Nuxt 4 + Vue 3 + Tailwind v4
-  app/pages/          chat (webui), models, benchmark, settings, logs, plugins (harness, empty for now)
+  app/pages/          chat (webui), models, benchmark, arena, settings, logs, plugins (harness, empty for now)
   app/components/     grouped by page
   server/api/         Nitro endpoints (models, chat, benchmark, providers, settings, logs…)
   server/services/    the logic: Ollama, providers, llama.cpp presets, GGUF header reader, Strata, benchmark runner…
-  shared/             code used by both the page and the server (chat option limits)
+  shared/             code used by both the page and the server (chat option limits, message tree, Arena ranking)
 benchmark_tool/
   benchmark.py        CLI and scoring
   client/             clients for Ollama, llama-server and OpenAI-compatible servers
@@ -254,5 +260,5 @@ There are two deliberate backends behind one frontend:
 ## Status
 
 Work in progress:
-- model management, chat, benchmark and providers work day to day;
+- model management, chat, benchmark, Arena and providers work day to day;
 - next steps: a working production build, then managing [BeaverCode](https://github.com/RemyDaubenfeld/BeaverCode) from the Plugins page.

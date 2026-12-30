@@ -135,6 +135,10 @@
                 <td v-else class="py-1.5 px-3 font-mono text-xs text-bc-text-secondary">
                   <span v-for="(v, k) in preset.values" v-show="!['model', 'mmproj', 'no-mmproj-offload'].includes(k)" :key="k" class="mr-3 inline-block break-all"><span class="text-bc-text-primary">{{ k }}</span> = {{ v }}</span>
                   <span v-if="preset.images !== null" class="inline-block font-body">images : {{ preset.images ? 'oui' : 'non' }}</span>
+                  <template v-if="tunings[preset.name]">
+                    <p v-if="tunings[preset.name].changed.length" class="font-body text-bc-warning">Réglage auto. du {{ tuningDate(preset.name) }} à refaire : {{ tunings[preset.name].changed.join(', ') }} modifié depuis</p>
+                    <p v-else class="font-body text-bc-green" :title="tuningDetails(preset.name)">✓ Réglé automatiquement le {{ tuningDate(preset.name) }}</p>
+                  </template>
                 </td>
 
                 <td class="py-1.5 px-3 text-xs whitespace-nowrap">
@@ -181,7 +185,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, watch } from 'vue'
 
 const props = defineProps({
   provider: { type: Object, required: true }, // fournisseur ENREGISTRÉ de l'onglet : { id, name, type, url, container }
@@ -193,6 +197,7 @@ const provider = props.provider
 // les modèles d'Ollama (pour couvrir aussi les modèles téléchargés en ligne de commande)
 const providerConfig = ref(null) // ce que llama-server a chargé
 const presetsFile = ref(null) // ce qu'il y a dans models.ini
+const tunings = ref({}) // presets déjà passés au réglage automatique : { nom: { date, changed, gen, read, freeMib } }
 const lastSync = ref(null)
 const editableKeys = ref([])
 const providerConfigLoading = ref(false)
@@ -207,6 +212,7 @@ async function loadProviderConfig(id, { sync = false } = {}) {
     if (provider.id !== id) return
     providerConfig.value = res.config
     presetsFile.value = res.presets_file
+    tunings.value = res.tunings ?? {}
     lastSync.value = res.last_sync
     editableKeys.value = res.editable_keys
   } catch (e) {
@@ -267,9 +273,18 @@ async function savePreset(preset) {
 }
 
 // réglage automatique : il continue fenêtre fermée (usePresetTuning.js) ; tuningPreset = preset de la fenêtre ouverte
-const { running: tuning, isTarget } = usePresetTuning()
+const { running: tuning, isTarget, result: tuningResult } = usePresetTuning()
 const tuningPreset = ref(null)
 const isTuning = (name) => tuning.value && isTarget(provider.id, name)
+// « réglages actuels déjà bons » : rien n'est appliqué, mais le preset est désormais marqué comme réglé
+watch(tuningResult, (r) => { if (r?.keepCurrent) loadProviderConfig(provider.id) })
+
+const tuningDate = (name) => new Date(tunings.value[name].date).toLocaleDateString('fr-FR')
+function tuningDetails(name) {
+  const { gen, read, freeMib } = tunings.value[name]
+  const speed = (v) => (v == null ? '?' : v.toLocaleString('fr-FR', { maximumFractionDigits: 1 }))
+  return `Mesuré : génération ${speed(gen)} tok/s, lecture du prompt ${speed(read)} tok/s, ${freeMib ?? '?'} Mio de VRAM libres`
+}
 
 const restarting = ref(false)
 const restartError = ref('')

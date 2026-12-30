@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pickBest, tunePreset, type Measure, type Trial } from './presetTuning.ts'
+import { pickBest, tunedValues, tunePreset, tuningChanges, type Measure, type Trial } from './presetTuning.ts'
 
 // Faux moteur : VRAM = base + couches sur le GPU + bloc de lecture. Calé pour reproduire les limites CONSTATÉES ;
 // les valeurs entre deux mesures réelles sont inventées.
@@ -31,7 +31,7 @@ test('Qwen4', async () => {
 test('grosse carte : peu d\'essais', async () => {
   const big = engine({ layers: 60, base: 2000, perLayer: 300, perUbatch: 0.5, total: 16384, gen: (t) => 20 + (60 - t.cpuMoe), read: (ub) => ub / 4 })
   const r = await tunePreset({ layers: 60, context: 8192, current: { cpuMoe: 60, ubatch: 512 } }, big)
-  console.log(r.trials.length, 'essais →', id(r.best)); assert.ok(r.trials.length <= 22)
+  console.log(r.trials.length, 'essais →', id(r.best)); assert.ok(r.trials.length <= 24)
 })
 test('tout le modèle tient sur le GPU', async () => {
   const r = await tunePreset({ layers: 20, context: 8192, current: { cpuMoe: 20, ubatch: 512 } }, engine({ layers: 20, base: 500, perLayer: 50, perUbatch: 0.1, gen: (t) => 40 - t.cpuMoe, read: (ub) => ub }))
@@ -73,4 +73,50 @@ test('génération plate : continuer tant que la lecture gagne', async () => {
   }
   const r = await tunePreset({ layers: 41, context: 8192, current: { cpuMoe: 38, ubatch: 512 } }, flat)
   assert.equal(id(r.best), '40/2048'); assert.equal(r.keepCurrent, false)
+})
+
+// Constaté le 30/12 (qwen3-coder, 48 couches) : 44 tenait, mais 48, 47 et 45 étaient essayés ensuite
+const coder = engine({ layers: 48, base: 1500, perLayer: 375, perUbatch: 0.7, gen: (t) => 17 + (48 - t.cpuMoe) * 0.5, read: (ub) => ub / 4 })
+test('réglages actuels qui tiennent : la recherche part d\'eux, vers le bas', async () => {
+  const r = await tunePreset({ layers: 48, context: 8192, current: { cpuMoe: 44, ubatch: 512 } }, coder)
+  console.log(r.trials.map((t) => id(t) + (t.ok ? '' : '✗')).join(' '), '→', id(r.best))
+  assert.equal(id(r.trials[1]!), '43/512')
+  assert.ok(!r.trials.some((t) => t.cpuMoe > 44 && t.ubatch === 512))
+  const far = await tunePreset({ layers: 48, context: 8192, current: { cpuMoe: 48, ubatch: 512 } }, coder)
+  assert.equal(id(r.best), id(far.best)) // même gagnant en partant du plus léger
+})
+test('réglages actuels qui débordent : départ du plus léger, sans redescendre jusqu\'à eux', async () => {
+  const r = await tunePreset({ layers: 48, context: 8192, current: { cpuMoe: 40, ubatch: 512 } }, coder)
+  assert.equal(id(r.trials[1]!), '48/512')
+  assert.ok(!r.trials.slice(1).some((t) => t.cpuMoe <= 40))
+  assert.ok(r.best)
+})
+
+test('couches légères : monter jusqu\'à laisser la marge', async () => {
+  const light = engine({ layers: 43, base: 2000, perLayer: 60, perUbatch: 0.5, gen: (t) => 40 - t.cpuMoe * 0.3, read: (ub) => ub / 6 })
+  const r = await tunePreset({ layers: 43, context: 512, current: { cpuMoe: 14, ubatch: 512 } }, light)
+  assert.ok(r.best && r.best.freeMib! >= 300)
+})
+
+// Mesures réelles du 30/12 (qwen3-coder Q4_K_M) : 43/2048 et 43/4096 étaient essayés alors que 43/1024 était trop juste
+test('VRAM trop juste : rien de plus lourd n\'est essayé', async () => {
+  const free: Record<string, number> = { '43/512': 336, '43/1024': 256, '43/2048': 104, '44/512': 708, '44/1024': 630, '44/2048': 476, '45/512': 1082, '45/2048': 850, '45/4096': 286, '46/2048': 1220, '46/4096': 658, '47/2048': 1590, '47/4096': 1032, '48/512': 2200, '48/4096': 1400 }
+  const read: Record<number, number> = { 512: 134, 1024: 231, 2048: 390, 4096: 580 }
+  const r = await tunePreset({ layers: 48, context: 32768, current: { cpuMoe: 44, ubatch: 512 } }, async (t) => {
+    const freeMib = free[id(t)!]
+    return freeMib === undefined ? { ok: false } : { ok: true, freeMib, gen: 19, read: read[t.ubatch] }
+  })
+  console.log(r.trials.map((t) => id(t) + (t.ok ? '' : '✗')).join(' '), '→', id(r.best))
+  assert.ok(!r.trials.some((t) => t.cpuMoe === 43 && t.ubatch > 1024))
+  assert.equal(r.best!.ubatch, 4096)
+})
+
+test('réglage périmé : seulement si un réglage qui compte a changé', () => {
+  const now = { model: '/m', 'ctx-size': '8192', 'n-cpu-moe': '47', temp: '0.7' }
+  const recorded = tunedValues(now)
+  assert.deepEqual(tuningChanges(recorded, now), [])
+  assert.deepEqual(tuningChanges(recorded, { ...now, temp: '1', mmproj: '/p', 'no-mmproj-offload': 'true' }), [])
+  assert.deepEqual(tuningChanges(recorded, { ...now, 'ctx-size': '32768' }), ['ctx-size'])
+  assert.deepEqual(tuningChanges(recorded, { ...now, mmproj: '/p' }), ['mmproj']) // projecteur sur la carte graphique
+  assert.deepEqual(tuningChanges(recorded, { model: '/m', 'ctx-size': '8192' }), ['n-cpu-moe'])
 })

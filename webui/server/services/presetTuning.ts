@@ -53,9 +53,26 @@ export function pickBest(trials: TrialResult[], marginMib = MARGIN_MIB): TrialRe
   return safe.filter((t) => requestSec(t) <= limit).reduce((a, b) => ((b.freeMib ?? 0) > (a.freeMib ?? 0) ? b : a));
 }
 
+// Sans effet sur la VRAM ni sur la vitesse : échantillonnage, et projecteur d'images gardé sur le processeur
+const UNRELATED = new Set(['temp', 'top-k', 'top-p', 'min-p', 'repeat-penalty', 'no-mmproj-offload']);
+
+/** Réglages d'un preset dont dépend le résultat d'un réglage automatique */
+export function tunedValues(values: Record<string, string>): Record<string, string> {
+  const imagesOnCpu = values['no-mmproj-offload'] === 'true';
+  return Object.fromEntries(Object.entries(values).filter(([k]) => !UNRELATED.has(k) && !(k === 'mmproj' && imagesOnCpu)));
+}
+
+/** Réglages modifiés, ajoutés ou retirés depuis le réglage automatique : non vide = à refaire */
+export function tuningChanges(recorded: Record<string, string>, values: Record<string, string>): string[] {
+  const now = tunedValues(values);
+  return [...new Set([...Object.keys(recorded), ...Object.keys(now)])].filter((k) => recorded[k] !== now[k]);
+}
+
 export async function tunePreset(options: TuningOptions, measure: (trial: Trial) => Promise<Measure>): Promise<TuningResult> {
   const { layers, context, current, marginMib = MARGIN_MIB, onTrial } = options;
   const trials: TrialResult[] = [];
+  // Une VRAM trop juste compte comme un débordement : tout ce qui est plus lourd en laisserait encore moins
+  const safe = (t: TrialResult) => t.ok && (t.freeMib ?? 0) >= marginMib;
   const attempt = async (cpuMoe: number, ubatch: number): Promise<boolean> => {
     let t = trials.find((x) => x.cpuMoe === cpuMoe && x.ubatch === ubatch);
     if (!t) {
@@ -63,22 +80,28 @@ export async function tunePreset(options: TuningOptions, measure: (trial: Trial)
       trials.push(t);
       onTrial?.(t);
     }
-    return t.ok;
+    return safe(t);
   };
 
   // 0. Réglages actuels, comme point de comparaison
   await attempt(current.cpuMoe, current.ubatch);
 
-  // 1. Tous les experts en RAM : le cas le plus léger. S'il déborde, seul un ubatch plus petit peut aider
+  // 1. Point de départ qui tient. Les réglages actuels s'ils tiennent : tout ce qui est plus léger tient aussi, inutile
+  //    de l'essayer. Sinon tous les experts en RAM, le cas le plus léger ; s'il déborde, seul un ubatch plus petit aide
+  const now = trials[0]!;
   let base = Math.min(START_UBATCH, context);
-  while (!(await attempt(layers, base)) && base > MIN_UBATCH) base = Math.max(MIN_UBATCH, base / 2);
-  if (trials.some((t) => t.cpuMoe === layers && t.ubatch === base && t.ok)) {
+  // actuels avec un ubatch plus petit que `base` : vérifier d'abord que leur n-cpu-moe tient aussi avec `base`
+  const fromCurrent = safe(now) && (current.ubatch >= base || (await attempt(current.cpuMoe, base)));
+  if (!fromCurrent) {
+    while (!(await attempt(layers, base)) && base > MIN_UBATCH) base = Math.max(MIN_UBATCH, base / 2);
+  }
+  if (fromCurrent || trials.some((t) => t.cpuMoe === layers && t.ubatch === base && safe(t))) {
     // 2. Plus petit n-cpu-moe qui tient : pas doublé jusqu'à un échec, puis dichotomie (peu d'essais même sur une
-    //    grosse carte, où des dizaines de couches tiennent)
-    let fits = layers;
-    let fails = -1;
-    for (let step = 1; fits > 0; step *= 2) {
-      const n = Math.max(0, fits - step);
+    //    grosse carte, où des dizaines de couches tiennent). Un débordement déjà constaté borne la recherche
+    let fits = fromCurrent ? current.cpuMoe : layers;
+    let fails = Math.max(-1, ...trials.filter((t) => !safe(t) && t.ubatch <= base).map((t) => t.cpuMoe));
+    for (let step = 1; fits - fails > 1; step *= 2) {
+      const n = Math.max(fails + 1, fits - step);
       if (await attempt(n, base)) fits = n;
       else { fails = n; break; }
     }
@@ -115,8 +138,7 @@ export async function tunePreset(options: TuningOptions, measure: (trial: Trial)
     if (best.ok && best.freeMib >= marginMib) break;
     best = pickBest(trials, marginMib);
   }
-  const now = trials[0]!;
-  const currentIsSafe = now.ok && (now.freeMib ?? 0) >= marginMib;
+  const currentIsSafe = safe(now);
   const gains = !!best && requestSec(best) < requestSec(now) * (1 - TIME_NOISE);
   return { trials, best, keepCurrent: currentIsSafe && !gains };
 }

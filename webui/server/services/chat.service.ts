@@ -43,7 +43,7 @@ export interface ChatMessage {
   parent: string | null // message précédent ; même parent = variantes (shared/messageTree.ts)
   role: 'user' | 'assistant'
   content: string
-  images?: Array<{ id: string; width: number; height: number }> // images jointes : fichiers de chatImages.service.ts
+  images?: Array<{ id: string; width: number; height: number; label?: string }> // images jointes : fichiers de chatImages.service.ts
   files?: Array<{ name: string; text: string }> // fichiers texte joints : envoyés devant le texte (app/utils/chatFiles.js)
   thinking?: string
   model?: string // modèle qui a produit la réponse (on peut changer de modèle en cours de conversation)

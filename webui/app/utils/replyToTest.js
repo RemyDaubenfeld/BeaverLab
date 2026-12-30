@@ -18,7 +18,7 @@ export function replyToTest(thread, reply) {
     category: reply.content.includes('```') ? 'code' : 'chat',
     id: `chat_${slug(question.content) || 'test'}`,
     label: (question.content.trim() || question.files?.[0]?.name || '').replace(/\s+/g, ' ').slice(0, 60),
-    prompt: messageText(question), // fichiers joints compris
+    prompt: messageText(question, false), // fichiers joints compris
     reply: reply.content,
     model: reply.model ?? '',
     warnings,

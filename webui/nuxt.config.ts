@@ -1,6 +1,12 @@
+import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
+// données dont pdf.js a besoin pour dessiner une page (scans, polices, caractères asiatiques) : servies telles quelles
+const pdfjsAssets = ['wasm', 'standard_fonts', 'cmaps'].map((name) => ({
+  baseURL: `/pdfjs/${name}`, dir: fileURLToPath(new URL(`./node_modules/pdfjs-dist/${name}`, import.meta.url)), maxAge: 86400
+}))
+
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
@@ -17,7 +23,11 @@ export default defineNuxtConfig({
       ]
     }
   },
+  nitro: { publicAssets: pdfjsAssets },
   vite: {
-    plugins: [tailwindcss()]
+    plugins: [tailwindcss()],
+    // importées à la demande (utils/chatDocuments.js) : préparées dès le démarrage, sinon le serveur de dev recharge la page
+    // au premier PDF ou Word joint, et le message en cours de saisie est perdu
+    optimizeDeps: { include: ['pdfjs-dist', 'fflate'] }
   }
 })

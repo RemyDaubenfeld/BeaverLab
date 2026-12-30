@@ -5,8 +5,12 @@ export const MAX_CHAT_IMAGES = 8 // par message ; même limite côté serveur
 // une capture d'écran y reste lisible ; une photo de téléphone entière en ferait 11 000, plus que le contexte.
 const MAX_SIDE = 1536
 
-/** Tokens d'une image, pour la jauge de contexte (estimation haute : certains modèles la réduisent encore). */
-export const imageTokens = ({ width, height }) => Math.ceil((width * height) / 1024)
+/** Tokens d'une image, pour la jauge de contexte. Gemma la réduit à 280 tokens au plus (réglage par défaut des moteurs) ;
+ *  les autres, dont Qwen : un token par carré de 32 px, estimation haute. */
+export const imageTokens = ({ width, height }, model = '') => {
+  const tokens = Math.ceil((width * height) / 1024)
+  return /gemma/i.test(model ?? '') ? Math.min(280, tokens) : tokens
+}
 
 /** Fichier image → { data: base64, url: aperçu, width, height, name }. PNG ou JPEG gardé tel quel s'il est assez petit ;
  *  sinon redessiné (réduit, ou converti : WebP, AVIF… que les moteurs ne lisent pas tous). */

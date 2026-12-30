@@ -11,8 +11,8 @@
     />
     <div v-else class="max-w-[80%] whitespace-pre-wrap break-words rounded-bc border-2 border-bc-border-strong bg-bc-orange-tint px-3.5 py-2.5 text-sm text-bc-text-primary shadow-bc-hard-sm">
       <div v-if="message.images?.length" class="flex flex-wrap gap-2" :class="message.content ? 'mb-2' : ''">
-        <a v-for="(image, i) in message.images" :key="image.id" :href="imageUrl(image)" target="_blank" rel="noopener" title="Ouvrir l'image" class="block rounded-bc">
-          <img :src="imageUrl(image)" :width="image.width" :height="image.height" :alt="`Image ${i + 1} jointe au message`" class="h-auto max-h-60 w-auto max-w-full rounded-bc border border-bc-border" />
+        <a v-for="(image, i) in message.images" :key="image.id" :href="imageUrl(image)" target="_blank" rel="noopener" :title="image.label ? `${image.label} (ouvrir)` : 'Ouvrir l\'image'" class="block rounded-bc">
+          <img :src="imageUrl(image)" :width="image.width" :height="image.height" :alt="image.label ?? `Image ${i + 1} jointe au message`" class="h-auto max-h-60 w-auto max-w-full rounded-bc border border-bc-border" />
         </a>
       </div>
       <div v-if="message.files?.length" class="space-y-1.5 whitespace-normal" :class="message.content ? 'mb-2' : ''">

@@ -30,7 +30,7 @@ const props = defineProps({
   numCtx: { type: Number, default: null }, // contexte effectif : réglé dans la conversation, sinon celui du modèle
 })
 
-const { canSeeImages } = useChat()
+const { conversation, canSeeImages } = useChat()
 const WARN = 0.8
 // Ollama n'expose pas de comptage de tokens : estimation à ~3,5 caractères par token (prudente pour le
 // français et le code ; l'anglais est plutôt à 4)
@@ -56,8 +56,8 @@ const used = computed(() => {
     rest = msgs
   }
   // ~4 tokens d'enrobage par message (balises de rôle du template)
-  const images = (list) => (canSeeImages.value ? (list ?? []).reduce((sum, i) => sum + imageTokens(i), 0) : 0)
-  for (const m of rest) total += estimate(messageText(m)) + images(m.images) + 4
+  const images = (list) => (canSeeImages.value ? (list ?? []).reduce((sum, i) => sum + imageTokens(i, conversation.value?.model), 0) : 0)
+  for (const m of rest) total += estimate(messageText(m, canSeeImages.value)) + images(m.images) + 4
   if (props.draft.trim() || props.draftImages.length || props.draftFiles.length) total += estimate(messageText({ content: props.draft, files: props.draftFiles })) + images(props.draftImages) + 4
   return total
 })

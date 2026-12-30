@@ -182,9 +182,9 @@ function appendMessage(c, message) {
 // Lève une erreur si l'une est refusée : à appeler avant send(), pour ne pas perdre le message en cours de saisie.
 async function uploadImages(images) {
   const { id } = conversation.value
-  return Promise.all(images.map(async ({ data, width, height }) => {
+  return Promise.all(images.map(async ({ data, width, height, label }) => {
     const saved = await $fetch(`/api/chat/conversations/${id}/images`, { method: 'POST', body: { data } })
-    return { id: saved.id, width, height }
+    return { id: saved.id, width, height, ...(label ? { label } : {}) }
   }))
 }
 
@@ -285,7 +285,7 @@ async function generate(think, { continuing = false } = {}) {
   // la réponse à prolonger (qui est aussi le message qui va recevoir la suite)
   const history = thread.value
     .filter((m) => !m.error)
-    .map((m) => ({ role: m.role, content: messageText(m), ...(m.images && canSeeImages.value ? { images: m.images } : {}) }))
+    .map((m) => ({ role: m.role, content: messageText(m, canSeeImages.value), ...(m.images && canSeeImages.value ? { images: m.images } : {}) }))
   // conversation avec images, continuée avec un modèle qui ne les lit pas : le texte seul part, et on le dit
   const hiddenImages = !canSeeImages.value && thread.value.some((m) => m.images)
   const viaProvider = provider !== OLLAMA

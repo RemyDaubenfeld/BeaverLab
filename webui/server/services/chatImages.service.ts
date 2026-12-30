@@ -62,6 +62,8 @@ export async function deleteChatImages(conversation: string): Promise<void> {
 export function imageIds(images: unknown): string[] | null {
   if (images == null) return [];
   if (!Array.isArray(images) || images.length > MAX_IMAGES) return null;
+  // `label` : d'où vient l'image (« contrat.pdf, page 2 »)
+  if (!images.every((i) => i?.label === undefined || (typeof i.label === 'string' && i.label.length <= 300))) return null;
   const ids = images.map((i) => (i as { id?: unknown } | null)?.id);
   return ids.every((id): id is string => typeof id === 'string' && IMAGE_ID_RE.test(id)) ? ids : null;
 }

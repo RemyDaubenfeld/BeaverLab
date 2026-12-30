@@ -49,7 +49,7 @@ BeaverLab is one Nuxt WebUI that lets you:
 - Conversations are saved to `webui/.data/conversations/`.
 - Regenerated replies and edited messages are kept as variants you can switch between.
 - Images can be attached, pasted or dropped for vision models. With llama.cpp, turn them on per preset in the provider's settings tab.
-- Text files can be attached; conversations can be searched, and exported to Markdown or JSON.
+- Text files, PDF and Word (.docx) documents can be attached: their text, and for vision models the pages of a PDF or the pictures of a Word file; conversations can be searched, and exported to Markdown or JSON.
 - Any reply can be turned into a benchmark test (« en faire un test »).
 - Sampling options are checked against the limits of each engine.
 - Markdown is rendered with code highlighting. HTML written by a model is never interpreted.
